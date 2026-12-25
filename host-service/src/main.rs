@@ -13,7 +13,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
         .map_err(|_| "FACTOR_HOST_DATABASE_URL is required")?;
     let api_token = env::var("FACTOR_HOST_API_TOKEN")
         .map_err(|_| "FACTOR_HOST_API_TOKEN is required; use a random secret of at least 32 bytes")?;
-    if api_token.as_bytes().len() < 32 {
+    if api_token.len() < 32 {
         return Err("FACTOR_HOST_API_TOKEN must contain at least 32 bytes".into());
     }
 
