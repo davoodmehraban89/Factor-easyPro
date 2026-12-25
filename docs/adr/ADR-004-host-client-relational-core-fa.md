@@ -105,3 +105,37 @@ SQL Server 2008 R2 نصب‌شده در محیط مرجع هلو فقط منبع
 ADR-003 در شاخه‌های آزمایشی قبلی با شماره تکراری پیشنهاد شده بود؛ برای جلوگیری از تعارض با ADR-003 حاکمیت پروژه، این تصمیم با شماره ADR-004 ثبت می‌شود. اسناد قبلی حذف یا بازنویسی نمی‌شوند.
 
 **نتیجه:** توپولوژی Host/Client مصوب است؛ انتخاب موتور، PoC، backend، مهاجرت و installer هنوز انجام‌نشده و تا زمان ارائه شواهد نباید قابلیت موجود معرفی شوند.
+
+
+## 11. شواهد اولیه انتخاب موتور — 2026-12-26
+
+این ارزیابی، انتخاب نهایی نیست؛ ورودی قابل بازبینی برای Spike در #203 است.
+
+| معیار | PostgreSQL 18.7 | SQL Server 2025 Express |
+|---|---|---|
+| وضعیت پشتیبانی | شاخه 18 پشتیبانی می‌شود؛ پایان پشتیبانی اعلام‌شده 14 نوامبر 2030 | نسخه جاری SQL Server 2025؛ جزئیات چرخه پشتیبانی باید در قرارداد استقرار تثبیت شود |
+| ظرفیت Express/معادل رایگان | سقف 10GB مشابه Express ندارد | حداکثر اندازه دیتابیس رابطه‌ای 50GB |
+| منابع edition رایگان | وابسته به پیکربندی و سخت‌افزار Host؛ سقف edition متناظر ندارد | تا 4 هسته CPU و 1,410MB حافظه buffer pool |
+| سازگاری با Rust | SQLx درایور PostgreSQL رسمی دارد | SQLx درایور MSSQL را از نسخه 0.7 به بعد حذف کرده؛ نیازمند درایور/لایه دیگر |
+| مجوز | PostgreSQL License permissive | Express رایگان، اما شرایط توزیع و رسانه نصب باید جداگانه بررسی شود |
+| بسته‌بندی Windows | نیازمند طراحی provisioning، سرویس، ارتقا و backup | ابزارهای Windows و نصب SQL Server آشنا‌تر؛ اما حجم/پیش‌نیاز و سقف منابع باید سنجیده شود |
+
+### جمع‌بندی مهندسی اولیه
+
+برای محصولی که backend آن در Rust/Tauri ساخته می‌شود، **PostgreSQL 18.7 گزینه پیشرو برای PoC است**؛ نه PostgreSQL 19 که در نوامبر 2026 تازه منتشر شده و برای baseline اولیه محصول هنوز سابقه عملیاتی کوتاه‌تری دارد. SQL Server 2025 Express باید در benchmark به‌عنوان گزینه مقایسه باقی بماند، به‌خصوص اگر سازگاری سازمانی/ابزارهای Windows در مشتریان اولویت بالاتری داشته باشد.
+
+این نتیجه هنوز مجوز نصب/بسته‌بندی یا تصمیم قطعی موتور نیست. Spike باید موارد زیر را عملاً اثبات کند:
+- نصب silent و offline روی Windows پاک، service recovery و uninstall/upgrade؛
+- provisioning امن، password/secret storage و عدم بازکردن پورت DB به LAN؛
+- throughput و latency برای workload مصنوعی 10k کالا / 50k فاکتور؛
+- دو Client هم‌زمان و contention روی شماره سند/موجودی/تسویه؛
+- backup رمزدار، checksum و restore روی Host پاک؛
+- حجم نهایی installer، هزینه نگهداری و مسیر patch امنیتی.
+
+### منابع رسمی بررسی‌شده
+
+- PostgreSQL version policy: https://www.postgresql.org/support/versioning/
+- PostgreSQL 18 documentation: https://www.postgresql.org/docs/18/
+- SQL Server 2025 edition limits: https://learn.microsoft.com/en-us/sql/sql-server/what-s-new-in-sql-server-2025/
+- SQLx supported database drivers: https://github.com/launchbadge/sqlx
+
