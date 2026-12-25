@@ -1,5 +1,4 @@
 use axum::{
-    body::Body,
     extract::{Path, State},
     http::{header::AUTHORIZATION, HeaderMap, StatusCode},
     response::{IntoResponse, Response},
@@ -198,6 +197,10 @@ async fn create_journal_entry(
     total_credit: i64,
 ) -> Result<(JournalEntryResponse, bool), PersistError> {
     let mut tx = pool.begin().await.map_err(PersistError::from)?;
+    let company = sqlx::query("SELECT id FROM companies WHERE id = $1")
+        .bind(company_id).fetch_optional(&mut *tx).await.map_err(PersistError::from)?;
+    if company.is_none() { return Err(PersistError::CompanyMissing); }
+
     let inserted = sqlx::query(
         "INSERT INTO idempotency_records (company_id, idempotency_key, request_hash) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING RETURNING company_id"
     )
@@ -222,10 +225,6 @@ async fn create_journal_entry(
         tx.commit().await.map_err(PersistError::from)?;
         return Ok((response, true));
     }
-
-    let company = sqlx::query("SELECT id FROM companies WHERE id = $1")
-        .bind(company_id).fetch_optional(&mut *tx).await.map_err(PersistError::from)?;
-    if company.is_none() { return Err(PersistError::CompanyMissing); }
 
     let account_count: i64 = sqlx::query_scalar(
         "SELECT COUNT(*) FROM accounts WHERE company_id = $1 AND id = ANY($2)"
