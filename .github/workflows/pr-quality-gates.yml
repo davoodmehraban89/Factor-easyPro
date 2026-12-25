@@ -41,12 +41,16 @@ jobs:
         run: npm audit --omit=dev --audit-level=high
 
   host-service-postgres:
-    name: Host service PostgreSQL integration tests
+    name: Host service PostgreSQL ${{ matrix.postgres-version }} integration tests
     runs-on: ubuntu-latest
     timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres-version: ['16', '18']
     services:
       postgres:
-        image: postgres:16
+        image: postgres:${{ matrix.postgres-version }}
         env:
           POSTGRES_USER: postgres
           POSTGRES_PASSWORD: postgres
