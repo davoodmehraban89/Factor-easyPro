@@ -71,6 +71,15 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+      - name: Generate pinned Host dependency lockfile
+        run: cargo generate-lockfile --manifest-path host-service/Cargo.toml
+      - name: Upload canonical Cargo.lock from PostgreSQL 16 job
+        if: matrix.postgres-version == '16'
+        uses: actions/upload-artifact@v4
+        with:
+          name: factor-host-cargo-lock
+          path: host-service/Cargo.lock
+          retention-days: 7
       - name: Format Host service sources
         run: cargo fmt --manifest-path host-service/Cargo.toml
       - name: Upload formatted Host source snapshot for review
@@ -85,9 +94,9 @@ jobs:
       - name: Check formatting
         run: cargo fmt --manifest-path host-service/Cargo.toml -- --check
       - name: PostgreSQL migration and transaction tests
-        run: cargo test --manifest-path host-service/Cargo.toml
+        run: cargo test --locked --manifest-path host-service/Cargo.toml
       - name: Clippy
-        run: cargo clippy --manifest-path host-service/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --manifest-path host-service/Cargo.toml --all-targets -- -D warnings
 
   windows-installer:
     name: Windows native build and preview artifact (not a release)
