@@ -21,7 +21,7 @@
 
 ## اجرا در محیط آزمایش
 
-پیش‌نیاز: Rust stable، PostgreSQL 16+ و متغیرهای محیطی:
+پیش‌نیاز: Rust stable و PostgreSQL 16 یا 18. خط CI هر دو نسخه اصلی را آزمایش می‌کند و Cargo.lock را تولید و در همان اجرا با حالت `--locked` اعتبارسنجی می‌کند. متغیرهای محیطی:
 
 ```powershell
 $env:FACTOR_HOST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/factor_host"
