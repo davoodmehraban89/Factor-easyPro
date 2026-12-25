@@ -40,6 +40,40 @@ jobs:
       - name: Audit production dependencies for high or critical advisories
         run: npm audit --omit=dev --audit-level=high
 
+  host-service-postgres:
+    name: Host service PostgreSQL integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: factor_host_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d factor_host_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/factor_host_test
+    steps:
+      - name: Checkout immutable PR snapshot
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Check formatting
+        run: cargo fmt --manifest-path host-service/Cargo.toml -- --check
+      - name: PostgreSQL migration and transaction tests
+        run: cargo test --manifest-path host-service/Cargo.toml
+      - name: Clippy
+        run: cargo clippy --manifest-path host-service/Cargo.toml --all-targets -- -D warnings
+
   windows-installer:
     name: Windows native build and preview artifact (not a release)
     needs: node-quality
@@ -57,6 +91,8 @@ jobs:
           cache: npm
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+      - name: Compile Host service for Windows
+        run: cargo check --manifest-path host-service/Cargo.toml
       - name: Clean install
         run: npm ci
       - name: Windows integration regression
