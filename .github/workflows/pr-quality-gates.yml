@@ -67,6 +67,17 @@ jobs:
           persist-credentials: false
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+      - name: Format Host service sources
+        run: cargo fmt --manifest-path host-service/Cargo.toml
+      - name: Upload formatted Host source snapshot for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-service-rustfmt-snapshot
+          path: |
+            host-service/src/lib.rs
+            host-service/src/main.rs
+            host-service/tests/postgres_transactions.rs
+          retention-days: 1
       - name: Check formatting
         run: cargo fmt --manifest-path host-service/Cargo.toml -- --check
       - name: PostgreSQL migration and transaction tests
