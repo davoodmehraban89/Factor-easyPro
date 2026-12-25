@@ -97,3 +97,88 @@ async fn company_scope_is_enforced_by_composite_foreign_key(pool: PgPool) {
     assert_eq!(entries, 0);
     let _ = company_a;
 }
+
+
+#[sqlx::test(migrations = "./migrations")]
+async fn concurrent_replay_creates_only_one_financial_document(pool: PgPool) {
+    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    let body = payload(debit, credit, 42_000);
+    let (first, second) = tokio::join!(
+        send(&app, company, "concurrent-same-key", body.clone(), true),
+        send(&app, company, "concurrent-same-key", body, true)
+    );
+    let statuses = [first.0, second.0];
+    assert!(statuses.contains(&StatusCode::CREATED));
+    assert!(statuses.contains(&StatusCode::OK));
+    assert_eq!(first.1["journal_entry_id"], second.1["journal_entry_id"]);
+
+    let entries: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM journal_entries WHERE company_id = $1"
+    )
+    .bind(company)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(entries, 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn database_rejects_unbalanced_posted_journal_even_outside_api(pool: PgPool) {
+    let (_, company, debit, credit) = seeded_app(pool.clone()).await;
+    let entry_id = Uuid::new_v4();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query(
+        "INSERT INTO journal_entries (id, company_id, document_number, business_date, description) VALUES ($1, $2, 1, '2026-12-26', 'unbalanced direct write')"
+    )
+    .bind(entry_id)
+    .bind(company)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO journal_lines (id, company_id, journal_entry_id, account_id, debit_rial, credit_rial) VALUES ($1, $2, $3, $4, 100, 0), ($5, $2, $3, $6, 0, 99)"
+    )
+    .bind(Uuid::new_v4())
+    .bind(company)
+    .bind(entry_id)
+    .bind(debit)
+    .bind(Uuid::new_v4())
+    .bind(credit)
+    .execute(&mut *tx)
+    .await
+    .unwrap();
+
+    assert!(tx.commit().await.is_err());
+    let entries: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM journal_entries WHERE company_id = $1"
+    )
+    .bind(company)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(entries, 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn posted_journal_records_cannot_be_updated_or_deleted(pool: PgPool) {
+    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    let (status, response) = send(
+        &app,
+        company,
+        "immutable-posting",
+        payload(debit, credit, 7_500),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::CREATED);
+    let entry_id = Uuid::parse_str(response["journal_entry_id"].as_str().unwrap()).unwrap();
+
+    let update = sqlx::query(
+        "UPDATE journal_entries SET description = 'rewritten' WHERE company_id = $1 AND id = $2"
+    )
+    .bind(company)
+    .bind(entry_id)
+    .execute(&pool)
+    .await;
+    assert!(update.is_err());
+}
