@@ -275,3 +275,20 @@ async fn unsafe_json_integer_total_is_rejected(pool: PgPool) {
     assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
     assert_eq!(body["error"]["code"], "AMOUNT_OVERFLOW");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn inactive_or_group_account_rejects_posting_and_allows_retry(pool: PgPool) {
+    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    for column in ["active", "postable"] {
+        sqlx::query(&format!("UPDATE accounts SET {column}=false WHERE company_id=$1 AND id=$2"))
+            .bind(company).bind(debit).execute(&pool).await.unwrap();
+        let (status, body) = send(&app, company, "eligibility-retry", payload(debit, credit, 100), true).await;
+        assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+        assert_eq!(body["error"]["code"], "ACCOUNT_NOT_POSTABLE");
+        sqlx::query(&format!("UPDATE accounts SET {column}=true WHERE company_id=$1 AND id=$2"))
+            .bind(company).bind(debit).execute(&pool).await.unwrap();
+    }
+    let (status, body) = send(&app, company, "eligibility-retry", payload(debit, credit, 100), true).await;
+    assert_eq!(status, StatusCode::CREATED);
+    assert_eq!(body["document_number"], 1);
+}

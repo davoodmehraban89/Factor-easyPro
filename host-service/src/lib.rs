@@ -176,6 +176,7 @@ async fn post_journal_entry(
         Err(PersistError::CompanyMissing) => api_error(StatusCode::NOT_FOUND, "COMPANY_NOT_FOUND", "شرکت موردنظر وجود ندارد.", false),
         Err(PersistError::IdempotencyConflict) => api_error(StatusCode::CONFLICT, "IDEMPOTENCY_CONFLICT", "این کلید قبلاً با محتوای متفاوت استفاده شده است.", false),
         Err(PersistError::AccountScope) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "ACCOUNT_SCOPE_MISMATCH", "یک یا چند حساب به شرکت انتخاب‌شده تعلق ندارد.", false),
+        Err(PersistError::AccountNotPostable) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "ACCOUNT_NOT_POSTABLE", "حساب غیرفعال یا غیرقابل ثبت است.", false),
         Err(PersistError::Storage) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "PERSISTENCE_FAILED", "ثبت سند انجام نشد؛ نتیجه با همان کلید قابل پیگیری است.", true),
     }
 }
@@ -185,6 +186,7 @@ enum PersistError {
     CompanyMissing,
     IdempotencyConflict,
     AccountScope,
+    AccountNotPostable,
     Storage,
 }
 
@@ -231,14 +233,19 @@ async fn create_journal_entry(
         return Ok((response, true));
     }
 
-    let account_count: i64 = sqlx::query_scalar(
-        "SELECT COUNT(*) FROM accounts WHERE company_id = $1 AND id = ANY($2)"
+    let accounts = sqlx::query(
+        "SELECT active, postable FROM accounts WHERE company_id = $1 AND id = ANY($2) ORDER BY id FOR SHARE"
     )
     .bind(company_id)
     .bind(request.lines.iter().map(|line| line.account_id).collect::<Vec<_>>())
-    .fetch_one(&mut *tx).await.map_err(PersistError::from)?;
+    .fetch_all(&mut *tx).await.map_err(PersistError::from)?;
     let unique_account_count = request.lines.iter().map(|line| line.account_id).collect::<std::collections::HashSet<_>>().len() as i64;
-    if account_count != unique_account_count { return Err(PersistError::AccountScope); }
+    if accounts.len() as i64 != unique_account_count { return Err(PersistError::AccountScope); }
+    for account in accounts {
+        if !account.try_get::<bool, _>("active").map_err(PersistError::from)? || !account.try_get::<bool, _>("postable").map_err(PersistError::from)? {
+            return Err(PersistError::AccountNotPostable);
+        }
+    }
 
     let number: i64 = sqlx::query_scalar(
         "UPDATE company_document_sequences SET next_number = next_number + 1 WHERE company_id = $1 RETURNING next_number - 1"
