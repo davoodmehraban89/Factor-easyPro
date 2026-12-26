@@ -55,8 +55,7 @@ ALTER TABLE purchase_invoice_lines
                 AND tax_legal_reference_snapshot IS NOT NULL
                 AND tax_base_rial IS NOT NULL
                 AND tax_rial IS NOT NULL
-                AND tax_code_snapshot ~ '^[A-Z][A-Z0-9_]{0,63}
-                AND tax_rule_version_snapshot > 0
+                AND tax_code_snapshot ~ '^[A-Z][A-Z0-9_]{0,63}                AND tax_rule_version_snapshot > 0
                 AND tax_effective_from_snapshot < tax_effective_to_snapshot
                 AND tax_rate_bps_snapshot BETWEEN 0 AND 10000
                 AND tax_classification_snapshot IN ('taxable','exempt','zero_rated')
