@@ -43,6 +43,8 @@ async fn one_default_warehouse_and_unique_nonempty_product_identifiers(pool: PgP
 #[sqlx::test(migrations = "./migrations")]
 async fn stock_movements_are_append_only_and_services_cannot_move_stock(pool: PgPool) {
     let c=company(&pool).await;
+    sqlx::query("INSERT INTO fiscal_periods(company_id,id,name,starts_on,ends_on) VALUES ($1,$2,'FY','2026-01-01','2026-12-31')")
+        .bind(c).bind(Uuid::new_v4()).execute(&pool).await.unwrap();
     let warehouse=Uuid::new_v4();
     let good=Uuid::new_v4();
     let service=Uuid::new_v4();
@@ -64,6 +66,8 @@ async fn stock_movements_are_append_only_and_services_cannot_move_stock(pool: Pg
 #[sqlx::test(migrations = "./migrations")]
 async fn product_inventory_classification_is_immutable_after_first_movement(pool: PgPool) {
     let c=company(&pool).await;
+    sqlx::query("INSERT INTO fiscal_periods(company_id,id,name,starts_on,ends_on) VALUES ($1,$2,'FY','2026-01-01','2026-12-31')")
+        .bind(c).bind(Uuid::new_v4()).execute(&pool).await.unwrap();
     let warehouse=Uuid::new_v4();
     let product=Uuid::new_v4();
     sqlx::query("INSERT INTO warehouses(company_id,id,name,is_default) VALUES ($1,$2,'انبار',true)")
