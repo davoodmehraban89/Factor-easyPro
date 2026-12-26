@@ -23,7 +23,7 @@
 
 در نسخه Windows، اجرای پیش‌فرض از طریق Windows Service Control Manager است. برای اجرای دستی و مشاهده خروجی در ترمینال از آرگومان `--console` استفاده کنید.
 
-اسکریپت‌های `scripts/install-host-service.ps1` و `scripts/uninstall-host-service.ps1` فقط ثبت و حذف سرویس را انجام می‌دهند؛ نصب‌کننده محصول نیستند. اسکریپت نصب:
+در آرشیو پیش‌نمایش Host، فایل‌های `install-host-service.ps1` و `uninstall-host-service.ps1` در کنار فایل اجرایی و همین راهنما قرار دارند. این اسکریپت‌ها فقط ثبت و حذف Windows Service را انجام می‌دهند؛ نصب‌کننده محصول نیستند. اسکریپت نصب:
 - به PowerShell با دسترسی Administrator نیاز دارد؛
 - فایل اجرایی را در Program Files کپی می‌کند؛
 - سرویس را با حساب کم‌دسترسی LocalService و حالت Manual ثبت می‌کند؛
