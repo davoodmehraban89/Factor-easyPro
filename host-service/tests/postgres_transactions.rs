@@ -318,3 +318,48 @@ async fn closed_period_rejects_new_post_but_allows_committed_replay(pool: PgPool
         .bind(company).fetch_one(&pool).await.unwrap();
     assert_eq!(next, 2);
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn posting_waits_for_period_close_and_rejects_after_commit(pool: PgPool) {
+    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    let mut closing = pool.begin().await.unwrap();
+    sqlx::query("UPDATE fiscal_periods SET closed=true WHERE company_id=$1")
+        .bind(company).execute(&mut *closing).await.unwrap();
+    let mut posting = tokio::spawn(async move {
+        send(&app, company, "close-race", payload(debit, credit, 100), true).await
+    });
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(200), &mut posting).await.is_err());
+    closing.commit().await.unwrap();
+    let (status, body) = tokio::time::timeout(std::time::Duration::from_secs(10), posting)
+        .await.unwrap().unwrap();
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "FISCAL_PERIOD_UNAVAILABLE");
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM journal_entries WHERE company_id=$1")
+        .bind(company).fetch_one(&pool).await.unwrap();
+    assert_eq!(count, 0);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn period_close_waits_for_inflight_posting(pool: PgPool) {
+    let (_, company, debit, credit) = seeded_app(pool.clone()).await;
+    let mut posting = pool.begin().await.unwrap();
+    let id = Uuid::new_v4();
+    sqlx::query("INSERT INTO journal_entries(id,company_id,document_number,business_date,description) VALUES ($1,$2,1,'2026-12-26','race')")
+        .bind(id).bind(company).execute(&mut *posting).await.unwrap();
+    sqlx::query("INSERT INTO journal_lines(id,company_id,journal_entry_id,account_id,debit_rial,credit_rial) VALUES ($1,$2,$3,$4,100,0),($5,$2,$3,$6,0,100)")
+        .bind(Uuid::new_v4()).bind(company).bind(id).bind(debit).bind(Uuid::new_v4()).bind(credit)
+        .execute(&mut *posting).await.unwrap();
+    sqlx::query("UPDATE journal_entries SET sealed=true WHERE company_id=$1 AND id=$2")
+        .bind(company).bind(id).execute(&mut *posting).await.unwrap();
+    let closing_pool = pool.clone();
+    let mut closing = tokio::spawn(async move {
+        sqlx::query("UPDATE fiscal_periods SET closed=true WHERE company_id=$1")
+            .bind(company).execute(&closing_pool).await.unwrap()
+    });
+    assert!(tokio::time::timeout(std::time::Duration::from_millis(200), &mut closing).await.is_err());
+    posting.commit().await.unwrap();
+    tokio::time::timeout(std::time::Duration::from_secs(10), closing).await.unwrap().unwrap();
+    let closed: bool = sqlx::query_scalar("SELECT closed FROM fiscal_periods WHERE company_id=$1")
+        .bind(company).fetch_one(&pool).await.unwrap();
+    assert!(closed);
+}
