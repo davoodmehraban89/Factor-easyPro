@@ -20,6 +20,7 @@ pub mod inventory;
 pub mod purchase;
 pub mod invoice_math;
 pub mod purchase_invoice;
+pub mod tax;
 
 #[derive(Clone)]
 pub struct AppState {
