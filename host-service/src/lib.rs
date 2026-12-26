@@ -15,6 +15,8 @@ use uuid::Uuid;
 
 pub const API_VERSION: &str = "v1";
 
+pub mod domain;
+
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
