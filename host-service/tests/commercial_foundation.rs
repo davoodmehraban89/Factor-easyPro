@@ -53,8 +53,12 @@ async fn stock_movements_are_append_only_and_services_cannot_move_stock(pool: Pg
     sqlx::query("INSERT INTO products(company_id,id,name,track_inventory) VALUES ($1,$2,'کالای انباری',true),($1,$3,'خدمت',false)")
         .bind(c).bind(good).bind(service).execute(&pool).await.unwrap();
     let movement=Uuid::new_v4();
+    let mut tx=pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO inventory_balances(company_id,warehouse_id,product_id,quantity_milli,value_rial) VALUES ($1,$2,$3,1500,30000)")
+        .bind(c).bind(warehouse).bind(good).execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO stock_movements(company_id,id,warehouse_id,product_id,direction,quantity_milli,cost_rial,reference_type,reference_id,business_date) VALUES ($1,$2,$3,$4,'in',1500,30000,'opening_balance','legacy-1','2026-12-26')")
-        .bind(c).bind(movement).bind(warehouse).bind(good).execute(&pool).await.unwrap();
+        .bind(c).bind(movement).bind(warehouse).bind(good).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
     assert!(sqlx::query("UPDATE stock_movements SET cost_rial=1 WHERE company_id=$1 AND id=$2")
         .bind(c).bind(movement).execute(&pool).await.is_err());
     assert!(sqlx::query("DELETE FROM stock_movements WHERE company_id=$1 AND id=$2")
@@ -74,8 +78,12 @@ async fn product_inventory_classification_is_immutable_after_first_movement(pool
         .bind(c).bind(warehouse).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO products(company_id,id,name,track_inventory) VALUES ($1,$2,'کالا',true)")
         .bind(c).bind(product).execute(&pool).await.unwrap();
+    let mut tx=pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO inventory_balances(company_id,warehouse_id,product_id,quantity_milli,value_rial) VALUES ($1,$2,$3,1000,10000)")
+        .bind(c).bind(warehouse).bind(product).execute(&mut *tx).await.unwrap();
     sqlx::query("INSERT INTO stock_movements(company_id,id,warehouse_id,product_id,direction,quantity_milli,cost_rial,reference_type,reference_id,business_date) VALUES ($1,$2,$3,$4,'in',1000,10000,'opening_balance','legacy-2','2026-12-26')")
-        .bind(c).bind(Uuid::new_v4()).bind(warehouse).bind(product).execute(&pool).await.unwrap();
+        .bind(c).bind(Uuid::new_v4()).bind(warehouse).bind(product).execute(&mut *tx).await.unwrap();
+    tx.commit().await.unwrap();
     assert!(sqlx::query("UPDATE products SET track_inventory=false WHERE company_id=$1 AND id=$2")
         .bind(c).bind(product).execute(&pool).await.is_err());
 }
