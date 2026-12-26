@@ -4,7 +4,7 @@
 Post a purchase invoice using the tax rule effective on its business date, preserve an immutable tax snapshot per invoice line, and keep historical invoices unchanged when future tax rules are added.
 
 ## Current boundary
-The Host is Rust/Axum with PostgreSQL. `tax_rules` is company-scoped, immutable, versioned and non-overlapping by code/date. `resolve_tax_rule(tx, company, code, business_date)` returns one rule or fails closed. `calculate_invoice_by_tax_rates(lines, discount, rates_bps)` performs integer IRR calculations and deterministic per-rate-group rounding. The current purchase path still uses one header `vat_bps` and is a legacy compatibility path.
+The Host is Rust/Axum with PostgreSQL. `tax_rules` is company-scoped, immutable, versioned and non-overlapping by code/date. `resolve_tax_rule(tx, company, code, business_date)` returns one rule or fails closed. `calculate_invoice_by_tax_rates(lines, discount, rates_bps)` performs integer IRR calculations and deterministic per-rate-group rounding. The legacy `post_purchase_invoice` command retains its single header `vat_bps` behavior. The separate `post_purchase_invoice_with_tax_policy(pool, invoice, ordered_tax_codes)` Host command resolves one rule per line inside the same transaction, calculates per-rate-group VAT, and stores immutable snapshots. This staged PR does not expose that command through an Axum route or desktop UI.
 
 ## Design decisions
 - Preserve the existing `post_purchase_invoice` behavior and stored history as `legacy_uniform`; do not infer line tax classifications for existing rows.
@@ -23,3 +23,8 @@ Synthetic rates only:
 - Changing or adding a later tax rule never changes an already sealed invoice snapshot.
 - Missing policy, company mismatch, overlapping rules, or invalid code rejects the entire command with no invoice, journal, stock, sequence or idempotency residue.
 - Retrying the same command with the same tax codes replays the original result; changing the ordered tax codes conflicts.
+
+
+## Implementation status
+
+The Host-domain implementation and PostgreSQL verifier are present in draft PR #206. The command accepts ordered tax codes only; rates and rule IDs are resolved by the Host. No statutory rates are seeded. The next integration boundary is a separately reviewed API/UI workflow, after legal review of rate and exemption mappings.
