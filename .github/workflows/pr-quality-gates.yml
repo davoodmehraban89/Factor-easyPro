@@ -88,12 +88,14 @@ jobs:
           name: host-service-rustfmt-snapshot-${{ matrix.postgres-version }}
           path: |
             host-service/src/domain.rs
+            host-service/src/purchase.rs
             host-service/src/inventory.rs
             host-service/src/lib.rs
             host-service/src/main.rs
             host-service/tests/postgres_transactions.rs
             host-service/tests/accounting_foundation.rs
             host-service/tests/commercial_foundation.rs
+            host-service/tests/purchase_transactions.rs
             host-service/tests/inventory_transactions.rs
             host-service/tests/two_client_http.rs
             host-service/migrations/*.sql
