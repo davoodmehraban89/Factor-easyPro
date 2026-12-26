@@ -182,3 +182,60 @@ async fn posted_journal_records_cannot_be_updated_or_deleted(pool: PgPool) {
     .await;
     assert!(update.is_err());
 }
+
+
+#[sqlx::test(migrations = "./migrations")]
+async fn injected_failure_after_sequence_and_header_writes_rolls_back_everything(pool: PgPool) {
+    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+
+    sqlx::query(
+        "CREATE FUNCTION fail_journal_line_insert() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'synthetic fault injection'; END; $$ LANGUAGE plpgsql"
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "CREATE TRIGGER synthetic_journal_line_failure BEFORE INSERT ON journal_lines FOR EACH ROW EXECUTE FUNCTION fail_journal_line_insert()"
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let (status, body) = send(
+        &app,
+        company,
+        "fault-injection-rollback-key",
+        payload(debit, credit, 33_000),
+        true,
+    )
+    .await;
+    assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+    assert_eq!(body["error"]["code"], "PERSISTENCE_FAILED");
+
+    let entries: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM journal_entries WHERE company_id = $1"
+    )
+    .bind(company)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let idempotency_rows: i64 = sqlx::query_scalar(
+        "SELECT COUNT(*) FROM idempotency_records WHERE company_id = $1 AND idempotency_key = $2"
+    )
+    .bind(company)
+    .bind("fault-injection-rollback-key")
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let next_number: i64 = sqlx::query_scalar(
+        "SELECT next_number FROM company_document_sequences WHERE company_id = $1"
+    )
+    .bind(company)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+
+    assert_eq!(entries, 0, "journal header must roll back");
+    assert_eq!(idempotency_rows, 0, "idempotency reservation must roll back");
+    assert_eq!(next_number, 1, "document sequence allocation must roll back");
+}
