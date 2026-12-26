@@ -87,9 +87,12 @@ jobs:
         with:
           name: host-service-rustfmt-snapshot-${{ matrix.postgres-version }}
           path: |
+            host-service/src/domain.rs
             host-service/src/lib.rs
             host-service/src/main.rs
             host-service/tests/postgres_transactions.rs
+            host-service/tests/two_client_http.rs
+            host-service/migrations/*.sql
           retention-days: 1
       - name: Check formatting
         run: cargo fmt --manifest-path host-service/Cargo.toml -- --check
@@ -105,7 +108,7 @@ jobs:
 
   windows-installer:
     name: Windows native build and preview artifact (not a release)
-    needs: node-quality
+    needs: [node-quality, host-service-postgres]
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -120,10 +123,15 @@ jobs:
           cache: npm
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+      - name: Download canonical Host Cargo.lock tested on PostgreSQL 16/18
+        uses: actions/download-artifact@v4
+        with:
+          name: factor-host-cargo-lock
+          path: host-service
       - name: Compile Host service for Windows
-        run: cargo check --manifest-path host-service/Cargo.toml
+        run: cargo check --locked --manifest-path host-service/Cargo.toml
       - name: Build standalone Host executable
-        run: cargo build --release --manifest-path host-service/Cargo.toml
+        run: cargo build --release --locked --manifest-path host-service/Cargo.toml
       - name: Verify Host rejects missing configuration and unsafe binding
         shell: pwsh
         run: |
