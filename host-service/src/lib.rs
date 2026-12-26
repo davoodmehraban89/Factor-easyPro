@@ -17,6 +17,7 @@ pub const API_VERSION: &str = "v1";
 
 pub mod domain;
 pub mod inventory;
+pub mod purchase;
 
 #[derive(Clone)]
 pub struct AppState {
