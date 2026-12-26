@@ -47,3 +47,21 @@ async fn late_line_failure_rolls_back_invoice_stock_journal_and_sequences(pool:P
     sqlx::query("DROP TRIGGER fail_multi_line ON purchase_invoice_lines").execute(&pool).await.unwrap();
     assert_eq!(post_purchase_invoice(&pool,&p).await.unwrap().number,1);
 }
+
+#[sqlx::test(migrations="./migrations")]
+async fn balanced_but_wrong_journal_amount_rejects_purchase(pool:PgPool){
+    let p=fixture(&pool).await;
+    // Fault injection: both sides remain balanced, but no longer match the purchase.
+    sqlx::query("CREATE FUNCTION double_purchase_journal_amount() RETURNS trigger AS $$ BEGIN NEW.debit_rial := NEW.debit_rial * 2; NEW.credit_rial := NEW.credit_rial * 2; RETURN NEW; END; $$ LANGUAGE plpgsql").execute(&pool).await.unwrap();
+    sqlx::query("CREATE TRIGGER double_purchase_journal_amount BEFORE INSERT ON journal_lines FOR EACH ROW EXECUTE FUNCTION double_purchase_journal_amount()").execute(&pool).await.unwrap();
+    let result=post_purchase_invoice(&pool,&p).await;
+    assert!(matches!(&result,Err(InvoiceError::Database(e)) if e.as_database_error().and_then(|d| d.code()).as_deref()==Some("23514")), "expected invoice reconciliation rejection, got {result:?}");
+    for table in ["purchase_invoices","purchase_invoice_lines","purchase_invoice_commands","purchase_invoice_sequences","journal_entries","journal_lines","stock_movements","inventory_balances"] {
+        let n:i64=sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE company_id=$1")).bind(p.company).fetch_one(&pool).await.unwrap();
+        assert_eq!(n,0,"{table}");
+    }
+    sqlx::query("DROP TRIGGER double_purchase_journal_amount ON journal_lines").execute(&pool).await.unwrap();
+    let posted=post_purchase_invoice(&pool,&p).await.unwrap();
+    assert_eq!(posted.number,1);
+    assert_eq!(posted.total_rial,99000);
+}
