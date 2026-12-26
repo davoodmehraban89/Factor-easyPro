@@ -198,6 +198,11 @@ async fn effective_dated_purchase_resolves_per_line_snapshots_and_replays(pool: 
     ]);
 
     // A changed tax-code vector cannot replay the same invoice identity.
+    let reordered_codes = vec!["EXEMPT".to_string(), "STANDARD".to_string()];
+    assert!(matches!(
+        post_purchase_invoice_with_tax_policy(&pool, &p, &reordered_codes).await,
+        Err(InvoiceError::Conflict)
+    ));
     let changed_codes = vec!["EXEMPT".to_string(), "EXEMPT".to_string()];
     assert!(matches!(
         post_purchase_invoice_with_tax_policy(&pool, &p, &changed_codes).await,
@@ -215,7 +220,17 @@ async fn effective_dated_purchase_resolves_per_line_snapshots_and_replays(pool: 
 #[sqlx::test(migrations="./migrations")]
 async fn effective_dated_purchase_fails_closed_without_complete_tax_codes(pool: PgPool) {
     let p = fixture(&pool).await;
-    let missing = vec!["UNCONFIGURED".to_string(), "EXEMPT".to_string()];
+    // The first line resolves successfully; a missing rule on the later line
+    // must still roll back the command reservation and every posting side effect.
+    add_tax_rule(&pool, p.company, TaxRuleSeed {
+        code: "STANDARD",
+        version: 1,
+        effective_from: "2026-01-01",
+        effective_to: "2027-01-01",
+        rate_bps: 1000,
+        classification: "taxable",
+    }).await;
+    let missing = vec!["STANDARD".to_string(), "UNCONFIGURED".to_string()];
     assert!(matches!(
         post_purchase_invoice_with_tax_policy(&pool, &p, &missing).await,
         Err(InvoiceError::TaxPolicy(TaxPolicyError::Missing))
@@ -241,4 +256,39 @@ async fn effective_dated_purchase_fails_closed_without_complete_tax_codes(pool: 
             .bind(p.company).fetch_one(&pool).await.unwrap();
         assert_eq!(count, 0, "{table} must remain untouched after tax-policy rejection");
     }
+}
+
+
+#[sqlx::test(migrations="./migrations")]
+async fn exempt_and_zero_rated_lines_keep_distinct_immutable_classifications(pool: PgPool) {
+    let p = fixture(&pool).await;
+    add_tax_rule(&pool, p.company, TaxRuleSeed {
+        code: "EXEMPT",
+        version: 1,
+        effective_from: "2026-01-01",
+        effective_to: "2027-01-01",
+        rate_bps: 0,
+        classification: "exempt",
+    }).await;
+    add_tax_rule(&pool, p.company, TaxRuleSeed {
+        code: "ZERO",
+        version: 1,
+        effective_from: "2026-01-01",
+        effective_to: "2027-01-01",
+        rate_bps: 0,
+        classification: "zero_rated",
+    }).await;
+
+    let codes = vec!["EXEMPT".to_string(), "ZERO".to_string()];
+    let posted = post_purchase_invoice_with_tax_policy(&pool, &p, &codes).await.unwrap();
+    assert_eq!(posted.total_rial, 90_000);
+
+    let snapshots: Vec<(String, i32, i64, i64)> = sqlx::query_as(
+        "SELECT tax_classification_snapshot,tax_rate_bps_snapshot,tax_base_rial,tax_rial
+         FROM purchase_invoice_lines WHERE company_id=$1 AND invoice_id=$2 ORDER BY position"
+    ).bind(p.company).bind(p.id).fetch_all(&pool).await.unwrap();
+    assert_eq!(snapshots, vec![
+        ("exempt".into(), 0, 72_000, 0),
+        ("zero_rated".into(), 0, 18_000, 0),
+    ]);
 }
