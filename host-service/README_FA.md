@@ -41,7 +41,7 @@
 $env:FACTOR_HOST_DATABASE_URL="postgres://postgres:postgres@localhost:5432/factor_host"
 $env:FACTOR_HOST_API_TOKEN="replace-with-a-random-secret-at-least-32-bytes"
 $env:FACTOR_HOST_BIND="127.0.0.1:8787"
-cargo run --manifest-path host-service/Cargo.toml
+cargo run --manifest-path host-service/Cargo.toml -- --console
 ```
 
 در اولین اجرا migrationها اعمال می‌شوند. Health:
