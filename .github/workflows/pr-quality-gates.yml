@@ -31,7 +31,7 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - name: Clean install
+      - name: Clean dependency install (existing Client)
         run: npm ci
       - name: Full automated regression suite
         run: npm test
@@ -40,9 +40,84 @@ jobs:
       - name: Audit production dependencies for high or critical advisories
         run: npm audit --omit=dev --audit-level=high
 
+  host-service-postgres:
+    name: Host service PostgreSQL ${{ matrix.postgres-version }} integration tests
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres-version: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres-version }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: factor_host_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d factor_host_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/factor_host_test
+    steps:
+      - name: Checkout immutable PR snapshot
+        uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Install Rust toolchain
+        uses: dtolnay/rust-toolchain@stable
+      - name: Generate pinned Host dependency lockfile
+        run: cargo generate-lockfile --manifest-path host-service/Cargo.toml
+      - name: Upload canonical Cargo.lock from PostgreSQL 16 job
+        if: matrix.postgres-version == '16'
+        uses: actions/upload-artifact@v4
+        with:
+          name: factor-host-cargo-lock
+          path: host-service/Cargo.lock
+          retention-days: 7
+      - name: Format Host service sources
+        run: cargo fmt --manifest-path host-service/Cargo.toml
+      - name: Upload formatted Host source snapshot for review
+        uses: actions/upload-artifact@v4
+        with:
+          name: host-service-rustfmt-snapshot-${{ matrix.postgres-version }}
+          path: |
+            host-service/src/domain.rs
+            host-service/src/purchase_invoice.rs
+            host-service/src/invoice_math.rs
+            host-service/src/purchase.rs
+            host-service/src/inventory.rs
+            host-service/src/lib.rs
+            host-service/src/main.rs
+            host-service/tests/postgres_transactions.rs
+            host-service/tests/accounting_foundation.rs
+            host-service/tests/commercial_foundation.rs
+            host-service/tests/purchase_invoice_transactions.rs
+            host-service/tests/purchase_transactions.rs
+            host-service/tests/inventory_transactions.rs
+            host-service/tests/two_client_http.rs
+            host-service/migrations/*.sql
+          retention-days: 1
+      - name: Check formatting
+        run: cargo fmt --manifest-path host-service/Cargo.toml -- --check
+      - name: PostgreSQL migration and transaction tests
+        run: cargo test --locked --manifest-path host-service/Cargo.toml
+      - name: Verify backup and restore on PostgreSQL
+        run: |
+          docker exec "${{ job.services.postgres.id }}" pg_dump --version
+          docker cp host-service "${{ job.services.postgres.id }}:/tmp/host-service"
+          docker exec -w /tmp -e DATABASE_URL=postgres://postgres:postgres@localhost:5432/factor_host_test "${{ job.services.postgres.id }}" bash host-service/scripts/verify-backup-restore.sh
+      - name: Clippy
+        run: cargo clippy --locked --manifest-path host-service/Cargo.toml --all-targets -- -D warnings
+
   windows-installer:
     name: Windows native build and preview artifact (not a release)
-    needs: node-quality
+    needs: [node-quality, host-service-postgres]
     runs-on: windows-latest
     timeout-minutes: 55
     steps:
@@ -57,11 +132,68 @@ jobs:
           cache: npm
       - name: Install Rust toolchain
         uses: dtolnay/rust-toolchain@stable
+      - name: Download canonical Host Cargo.lock tested on PostgreSQL 16/18
+        uses: actions/download-artifact@v4
+        with:
+          name: factor-host-cargo-lock
+          path: host-service
+      - name: Compile Host service for Windows
+        run: cargo check --locked --manifest-path host-service/Cargo.toml
+      - name: Build standalone Host executable
+        run: cargo build --release --locked --manifest-path host-service/Cargo.toml
+      - name: Verify Host rejects missing configuration and unsafe binding
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'host-service/target/release/factor-easypro-host.exe'
+          Remove-Item Env:FACTOR_HOST_DATABASE_URL -ErrorAction SilentlyContinue
+          & $exe --console
+          if ($LASTEXITCODE -eq 0) { throw 'Missing configuration accepted' }
+          $env:FACTOR_HOST_DATABASE_URL = 'postgres://invalid:invalid@127.0.0.1:1/invalid'
+          $env:FACTOR_HOST_API_TOKEN = 'synthetic-ci-token-at-least-32-bytes'
+          $env:FACTOR_HOST_BIND = '0.0.0.0:8787'
+          & $exe --console
+          if ($LASTEXITCODE -eq 0) { throw 'Unsafe binding accepted' }
+          Get-FileHash $exe -Algorithm SHA256 | ForEach-Object { $_.Hash + '  factor-easypro-host.exe' } | Set-Content host-service/target/release/HOST-SHA256.txt
+          exit 0
+      - name: Stage standalone Host preview bundle
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD 'factor-host-windows-preview'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item 'host-service/target/release/factor-easypro-host.exe' $stage
+          Copy-Item 'host-service/target/release/HOST-SHA256.txt' $stage
+          Copy-Item 'host-service/scripts/install-host-service.ps1' $stage
+          Copy-Item 'host-service/scripts/uninstall-host-service.ps1' $stage
+          Copy-Item 'host-service/README_FA.md' $stage
+      - name: Register and remove Windows Host service (no database or service start)
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD 'factor-host-windows-preview'
+          $installDir = Join-Path $env:RUNNER_TEMP 'FactorEasyProHostServiceTest'
+          & (Join-Path $stage 'install-host-service.ps1') -InstallDirectory $installDir
+          if ($LASTEXITCODE -ne 0) { throw 'Host service registration script failed.' }
+          $service = Get-CimInstance Win32_Service -Filter "Name='FactorEasyProHost'"
+          if (-not $service) { throw 'Host service was not registered with SCM.' }
+          if ($service.StartMode -ne 'Manual') { throw "Expected Manual start mode, got $($service.StartMode)." }
+          if ($service.StartName -ne 'NT AUTHORITY\LocalService') { throw "Unexpected service identity: $($service.StartName)." }
+          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'factor-easypro-host.exe'))) { throw 'Installed Host executable is missing.' }
+          & (Join-Path $stage 'uninstall-host-service.ps1')
+          if ($LASTEXITCODE -ne 0) { throw 'Host service removal script failed.' }
+          Start-Sleep -Seconds 2
+          if (Get-CimInstance Win32_Service -Filter "Name='FactorEasyProHost'") { throw 'Host service registration remains after uninstall.' }
+          Remove-Item -LiteralPath $installDir -Recurse -Force
+      - name: Upload standalone Host preview (not an installer)
+        uses: actions/upload-artifact@v4
+        with:
+          name: factor-host-windows-preview
+          path: factor-host-windows-preview/*
+          if-no-files-found: error
+          retention-days: 7
       - name: Clean install
         run: npm ci
-      - name: Windows integration regression
+      - name: Existing Client regression suite (Windows)
         run: npm test
-      - name: Build Tauri installer
+      - name: Build existing v2.0.3 Client installer (Host remains separate)
         run: npm exec tauri build
       - name: Inspect produced Windows x64 installer and checksum
         shell: pwsh
@@ -76,7 +208,7 @@ jobs:
       - name: Upload preview installer for review (no public release)
         uses: actions/upload-artifact@v4
         with:
-          name: factor-easypro-windows-pr-preview
+          name: factor-easypro-v2.0.3-client-preview
           path: |
             src-tauri/target/release/bundle/nsis/*x64-setup.exe
             SHA256SUMS.txt
