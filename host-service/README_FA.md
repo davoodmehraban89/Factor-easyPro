@@ -19,6 +19,20 @@
 
 شرکت و کدینگ باید توسط فرآیند provisioning کنترل‌شده در محیط تست ایجاد شوند. API ایجاد شرکت/کاربر در این PoC ارائه نشده است.
 
+## اجرای Host به‌صورت Windows Service (نمونه اولیه)
+
+در نسخه Windows، اجرای پیش‌فرض از طریق Windows Service Control Manager است. برای اجرای دستی و مشاهده خروجی در ترمینال از آرگومان `--console` استفاده کنید.
+
+اسکریپت‌های `scripts/install-host-service.ps1` و `scripts/uninstall-host-service.ps1` فقط ثبت و حذف سرویس را انجام می‌دهند؛ نصب‌کننده محصول نیستند. اسکریپت نصب:
+- به PowerShell با دسترسی Administrator نیاز دارد؛
+- فایل اجرایی را در Program Files کپی می‌کند؛
+- سرویس را با حساب کم‌دسترسی LocalService و حالت Manual ثبت می‌کند؛
+- سرویس را عمداً شروع نمی‌کند.
+
+پیش از شروع دستی سرویس باید `FACTOR_HOST_DATABASE_URL` و `FACTOR_HOST_API_TOKEN` در محیطی که سرویس ویندوز به ارث می‌برد تنظیم شده باشند. این PoC هنوز secret store اختصاصی، DPAPI، rotation یا تنظیم امن service-specific environment را پیاده نکرده است؛ بنابراین از secret یا داده واقعی استفاده نکنید. برای حذف سرویس از uninstall script استفاده کنید؛ این اسکریپت دیتابیس و فایل اجرایی را پاک نمی‌کند.
+
+سرویس همچنان فقط روی loopback اجرا می‌شود و هیچ دسترسی LAN ندارد. Windows Service mode در CI کامپایل می‌شود، اما نصب/شروع واقعی SCM روی یک Windows Server/desktop مستقل هنوز آزمون میدانی نشده است.
+
 ## اجرا در محیط آزمایش
 
 پیش‌نیاز: Rust stable و PostgreSQL 16 یا 18. خط CI هر دو نسخه اصلی را آزمایش می‌کند و Cargo.lock را تولید و در همان اجرا با حالت `--locked` اعتبارسنجی می‌کند. متغیرهای محیطی:
