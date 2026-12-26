@@ -19,7 +19,8 @@ createdb -h localhost -U postgres "$restore_db"
 src="postgres://postgres:postgres@localhost:5432/$source_db"
 dst="postgres://postgres:postgres@localhost:5432/$restore_db"
 for migration in host-service/migrations/*.sql; do
-  psql "$src" -X -v ON_ERROR_STOP=1 -f "$migration"
+  # Match SQLx transactional migrations, including transaction-scoped DDL locks.
+  psql "$src" -X --single-transaction -v ON_ERROR_STOP=1 -f "$migration"
 done
 psql "$src" -X -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
