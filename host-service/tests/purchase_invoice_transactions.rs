@@ -292,3 +292,39 @@ async fn exempt_and_zero_rated_lines_keep_distinct_immutable_classifications(poo
         ("zero_rated".into(), 0, 18_000, 0),
     ]);
 }
+
+
+#[sqlx::test(migrations="./migrations")]
+async fn legacy_invalid_replay_keeps_validation_before_idempotency_conflict(pool: PgPool) {
+    let p = fixture(&pool).await;
+    post_purchase_invoice(&pool, &p).await.unwrap();
+
+    let mut invalid_replay = p.clone();
+    invalid_replay.discount_rial = 100_001; // Exceeds the 100,000 IRR pre-document-discount subtotal.
+    assert!(matches!(
+        post_purchase_invoice(&pool, &invalid_replay).await,
+        Err(InvoiceError::Amount(_))
+    ));
+
+    let count: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM purchase_invoices WHERE company_id=$1 AND id=$2"
+    ).bind(p.company).bind(p.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(count, 1);
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn effective_dated_purchase_rejects_more_than_250_lines_before_rule_queries(pool: PgPool) {
+    let mut p = fixture(&pool).await;
+    p.lines = vec![p.lines[0].clone(); 251];
+    let codes = vec!["UNCONFIGURED".to_string(); 251];
+
+    assert!(matches!(
+        post_purchase_invoice_with_tax_policy(&pool, &p, &codes).await,
+        Err(InvoiceError::Amount(_))
+    ));
+
+    let reservations: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM purchase_invoice_commands WHERE company_id=$1 AND id=$2"
+    ).bind(p.company).bind(p.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(reservations, 0, "oversized commands must be rejected before reservation");
+}
