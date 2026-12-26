@@ -61,7 +61,9 @@ async fn historical_rules_cannot_be_rewritten_or_removed(pool: PgPool) {
         assert_eq!(err.as_database_error().and_then(|d|d.code()).as_deref(),Some("55000"));
     }
     let err=sqlx::query("TRUNCATE tax_rules").execute(&pool).await.expect_err("historical tax policy truncation accepted");
-    assert_eq!(err.as_database_error().and_then(|d|d.code()).as_deref(),Some("55000"));
+    assert!(matches!(err.as_database_error().and_then(|d|d.code()).as_deref(),Some("55000")|Some("0A000")));
+    let retained:i64=sqlx::query_scalar("SELECT count(*) FROM tax_rules WHERE company_id=$1").bind(c).fetch_one(&pool).await.unwrap();
+    assert_eq!(retained,1,"TRUNCATE rejection must leave historical tax rules intact");
     let mut tx=pool.begin().await.unwrap();
     assert_eq!(resolve_tax_rule(&mut tx,c,"STANDARD",date("2026-12-01")).await.unwrap().rate_bps,900);
     tx.commit().await.unwrap();
