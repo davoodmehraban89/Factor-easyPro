@@ -122,6 +122,31 @@ jobs:
         uses: dtolnay/rust-toolchain@stable
       - name: Compile Host service for Windows
         run: cargo check --manifest-path host-service/Cargo.toml
+      - name: Build standalone Host executable
+        run: cargo build --release --manifest-path host-service/Cargo.toml
+      - name: Verify Host rejects missing configuration and unsafe binding
+        shell: pwsh
+        run: |
+          $exe = Resolve-Path 'host-service/target/release/factor-easypro-host.exe'
+          Remove-Item Env:FACTOR_HOST_DATABASE_URL -ErrorAction SilentlyContinue
+          & $exe
+          if ($LASTEXITCODE -eq 0) { throw 'Missing configuration accepted' }
+          $env:FACTOR_HOST_DATABASE_URL = 'postgres://invalid:invalid@127.0.0.1:1/invalid'
+          $env:FACTOR_HOST_API_TOKEN = 'synthetic-ci-token-at-least-32-bytes'
+          $env:FACTOR_HOST_BIND = '0.0.0.0:8787'
+          & $exe
+          if ($LASTEXITCODE -eq 0) { throw 'Unsafe binding accepted' }
+          Get-FileHash $exe -Algorithm SHA256 | ForEach-Object { $_.Hash + '  factor-easypro-host.exe' } | Set-Content host-service/target/release/HOST-SHA256.txt
+          exit 0
+      - name: Upload standalone Host preview (not an installer)
+        uses: actions/upload-artifact@v4
+        with:
+          name: factor-host-windows-preview
+          path: |
+            host-service/target/release/factor-easypro-host.exe
+            host-service/target/release/HOST-SHA256.txt
+          if-no-files-found: error
+          retention-days: 7
       - name: Clean install
         run: npm ci
       - name: Windows integration regression
