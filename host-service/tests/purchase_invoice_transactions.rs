@@ -1,4 +1,4 @@
-use factor_easypro_host::{invoice_math::InvoiceLineInput,purchase_invoice::{post_purchase_invoice,post_purchase_invoice_with_policy,PurchaseInvoice,PurchaseLine,PurchaseTaxPolicy,InvoiceError},tax::TaxPolicyError};
+use factor_easypro_host::{invoice_math::InvoiceLineInput,purchase_invoice::{post_purchase_invoice,post_purchase_invoice_with_tax_policy,PurchaseInvoice,PurchaseLine,InvoiceError},tax::TaxPolicyError};
 use chrono::NaiveDate;
 use sqlx::PgPool;
 use uuid::Uuid;
@@ -162,13 +162,11 @@ async fn effective_dated_purchase_resolves_per_line_snapshots_and_replays(pool: 
     let exempt = add_tax_rule(&pool, p.company, TaxRuleSeed { code: "EXEMPT", version: 1, effective_from: "2026-01-01", effective_to: "2027-01-01", rate_bps: 0, classification: "exempt" }).await;
     assert_ne!(old_standard, current_standard);
 
-    let policy = PurchaseTaxPolicy::EffectiveDated {
-        tax_codes: vec!["STANDARD".into(), "EXEMPT".into()],
-    };
-    let posted = post_purchase_invoice_with_policy(&pool, &p, policy.clone()).await.unwrap();
+    let policy_codes = vec!["STANDARD".to_string(), "EXEMPT".to_string()];
+    let posted = post_purchase_invoice_with_tax_policy(&pool, &p, &policy_codes).await.unwrap();
     assert_eq!(posted.total_rial, 97_200);
     assert_eq!(posted.number, 1);
-    assert_eq!(post_purchase_invoice_with_policy(&pool, &p, policy.clone()).await.unwrap(), posted);
+    assert_eq!(post_purchase_invoice_with_tax_policy(&pool, &p, &policy_codes).await.unwrap(), posted);
 
     let (header_rate, mode, vat_rial): (Option<i32>, String, i64) = sqlx::query_as(
         "SELECT vat_bps,tax_policy_mode,vat_rial FROM purchase_invoices WHERE company_id=$1 AND id=$2"
@@ -200,11 +198,9 @@ async fn effective_dated_purchase_resolves_per_line_snapshots_and_replays(pool: 
     ]);
 
     // A changed tax-code vector cannot replay the same invoice identity.
-    let changed = PurchaseTaxPolicy::EffectiveDated {
-        tax_codes: vec!["EXEMPT".into(), "EXEMPT".into()],
-    };
+    let changed_codes = vec!["EXEMPT".to_string(), "EXEMPT".to_string()];
     assert!(matches!(
-        post_purchase_invoice_with_policy(&pool, &p, changed).await,
+        post_purchase_invoice_with_tax_policy(&pool, &p, &changed_codes).await,
         Err(InvoiceError::Conflict)
     ));
 
@@ -219,19 +215,15 @@ async fn effective_dated_purchase_resolves_per_line_snapshots_and_replays(pool: 
 #[sqlx::test(migrations="./migrations")]
 async fn effective_dated_purchase_fails_closed_without_complete_tax_codes(pool: PgPool) {
     let p = fixture(&pool).await;
-    let missing = PurchaseTaxPolicy::EffectiveDated {
-        tax_codes: vec!["UNCONFIGURED".into(), "EXEMPT".into()],
-    };
+    let missing = vec!["UNCONFIGURED".to_string(), "EXEMPT".to_string()];
     assert!(matches!(
-        post_purchase_invoice_with_policy(&pool, &p, missing).await,
+        post_purchase_invoice_with_tax_policy(&pool, &p, &missing).await,
         Err(InvoiceError::TaxPolicy(TaxPolicyError::Missing))
     ));
 
-    let incomplete = PurchaseTaxPolicy::EffectiveDated {
-        tax_codes: vec!["STANDARD".into()],
-    };
+    let incomplete = vec!["STANDARD".to_string()];
     assert!(matches!(
-        post_purchase_invoice_with_policy(&pool, &p, incomplete).await,
+        post_purchase_invoice_with_tax_policy(&pool, &p, &incomplete).await,
         Err(InvoiceError::TaxCodeCount)
     ));
 
