@@ -60,7 +60,7 @@ pub async fn apply_stock_movement(
     }
 }
 
-async fn apply_in_transaction(
+pub(crate) async fn apply_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
     command: &StockMovementCommand,
 ) -> Result<StockChange, InventoryError> {

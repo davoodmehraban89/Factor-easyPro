@@ -203,8 +203,8 @@ async fn create_journal_entry(
     idempotency_key: &str,
     request_hash: &str,
     request: &JournalEntryRequest,
-    total_debit: i64,
-    total_credit: i64,
+    _total_debit: i64,
+    _total_credit: i64,
 ) -> Result<(JournalEntryResponse, bool), PersistError> {
     let mut tx = pool.begin().await.map_err(PersistError::from)?;
     let company = sqlx::query("SELECT id FROM companies WHERE id = $1")
@@ -236,8 +236,27 @@ async fn create_journal_entry(
         return Ok((response, true));
     }
 
+    let response = post_journal_in_transaction(&mut tx, company_id, request).await?;
+    let response_json = serde_json::to_value(&response).map_err(|_| PersistError::Storage)?;
+    sqlx::query(
+        "UPDATE idempotency_records SET response_json = $3 WHERE company_id = $1 AND idempotency_key = $2"
+    )
+    .bind(company_id).bind(idempotency_key).bind(response_json)
+    .execute(&mut *tx).await.map_err(PersistError::from)?;
+
+    tx.commit().await.map_err(PersistError::from)?;
+    Ok((response, false))
+}
+
+// Shared posting primitive: the caller owns commit and rollback.
+async fn post_journal_in_transaction(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    request: &JournalEntryRequest,
+) -> Result<JournalEntryResponse, PersistError> {
+    let (total_debit, total_credit) = validate_request(request).map_err(|_| PersistError::Storage)?;
     let period: Option<Uuid> = sqlx::query_scalar("SELECT id FROM fiscal_periods WHERE company_id=$1 AND $2 BETWEEN starts_on AND ends_on AND NOT closed FOR SHARE")
-        .bind(company_id).bind(request.business_date).fetch_optional(&mut *tx).await.map_err(PersistError::from)?;
+        .bind(company_id).bind(request.business_date).fetch_optional(&mut **tx).await.map_err(PersistError::from)?;
     if period.is_none() { return Err(PersistError::PeriodUnavailable); }
 
     let accounts = sqlx::query(
@@ -245,7 +264,7 @@ async fn create_journal_entry(
     )
     .bind(company_id)
     .bind(request.lines.iter().map(|line| line.account_id).collect::<Vec<_>>())
-    .fetch_all(&mut *tx).await.map_err(PersistError::from)?;
+    .fetch_all(&mut **tx).await.map_err(PersistError::from)?;
     let unique_account_count = request.lines.iter().map(|line| line.account_id).collect::<std::collections::HashSet<_>>().len() as i64;
     if accounts.len() as i64 != unique_account_count { return Err(PersistError::AccountScope); }
     for account in accounts {
@@ -257,7 +276,7 @@ async fn create_journal_entry(
     let number: i64 = sqlx::query_scalar(
         "UPDATE company_document_sequences SET next_number = next_number + 1 WHERE company_id = $1 RETURNING next_number - 1"
     )
-    .bind(company_id).fetch_optional(&mut *tx).await.map_err(PersistError::from)?
+    .bind(company_id).fetch_optional(&mut **tx).await.map_err(PersistError::from)?
     .ok_or(PersistError::CompanyMissing)?;
 
     let entry_id = Uuid::new_v4();
@@ -265,7 +284,7 @@ async fn create_journal_entry(
         "INSERT INTO journal_entries (id, company_id, document_number, business_date, description) VALUES ($1, $2, $3, $4, $5)"
     )
     .bind(entry_id).bind(company_id).bind(number).bind(request.business_date).bind(request.description.trim())
-    .execute(&mut *tx).await.map_err(PersistError::from)?;
+    .execute(&mut **tx).await.map_err(PersistError::from)?;
 
     for line in &request.lines {
         sqlx::query(
@@ -273,30 +292,22 @@ async fn create_journal_entry(
         )
         .bind(Uuid::new_v4()).bind(company_id).bind(entry_id).bind(line.account_id)
         .bind(line.debit_rial).bind(line.credit_rial)
-        .execute(&mut *tx).await.map_err(PersistError::from)?;
+        .execute(&mut **tx).await.map_err(PersistError::from)?;
     }
 
     sqlx::query("UPDATE journal_entries SET sealed = TRUE WHERE company_id = $1 AND id = $2")
         .bind(company_id).bind(entry_id)
-        .execute(&mut *tx).await.map_err(PersistError::from)?;
+        .execute(&mut **tx).await.map_err(PersistError::from)?;
 
-    let response = JournalEntryResponse {
+    Ok(JournalEntryResponse {
         journal_entry_id: entry_id,
         document_number: number,
         company_id,
         total_debit_rial: total_debit,
         total_credit_rial: total_credit,
         replayed: false,
-    };
-    let response_json = serde_json::to_value(&response).map_err(|_| PersistError::Storage)?;
-    sqlx::query(
-        "UPDATE idempotency_records SET response_json = $3 WHERE company_id = $1 AND idempotency_key = $2"
-    )
-    .bind(company_id).bind(idempotency_key).bind(response_json)
-    .execute(&mut *tx).await.map_err(PersistError::from)?;
+    })
 
-    tx.commit().await.map_err(PersistError::from)?;
-    Ok((response, false))
 }
 
 #[cfg(test)]
