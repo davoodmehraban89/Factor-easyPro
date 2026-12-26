@@ -15,6 +15,14 @@ async fn run_host<F>(shutdown: F) -> Result<(), Box<dyn Error>>
 where
     F: Future<Output = ()> + Send + 'static,
 {
+    run_host_with_ready(shutdown, || {}).await
+}
+
+async fn run_host_with_ready<F, R>(shutdown: F, on_ready: R) -> Result<(), Box<dyn Error>>
+where
+    F: Future<Output = ()> + Send + 'static,
+    R: FnOnce() + Send + 'static,
+{
     let database_url = env::var("FACTOR_HOST_DATABASE_URL")
         .map_err(|_| "FACTOR_HOST_DATABASE_URL is required")?;
     let api_token = env::var("FACTOR_HOST_API_TOKEN")
@@ -40,6 +48,9 @@ where
     let app = router(AppState { pool, api_token });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(address = %bind, "Factor-easyPro Host PoC listening on loopback only");
+    // The Windows SCM must not see RUNNING until configuration, database
+    // migrations and the loopback listener are all ready.
+    on_ready();
     axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
     Ok(())
 }
@@ -116,17 +127,42 @@ fn run_windows_service() -> Result<(), Box<dyn Error>> {
         process_id: None,
     };
 
-    status_handle.set_service_status(make_status(ServiceState::StartPending))?;
+    let mut start_pending = make_status(ServiceState::StartPending);
+    start_pending.checkpoint = 1;
+    start_pending.wait_hint = Duration::from_secs(30);
+    status_handle.set_service_status(start_pending)?;
     let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+
+    let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
+    let service_task = runtime.spawn(run_host_with_ready(
+        async move {
+            if !*shutdown_rx.borrow() {
+                let _ = shutdown_rx.changed().await;
+            }
+            tracing::info!("Windows Service stop requested");
+        },
+        move || {
+            let _ = ready_tx.send(());
+        },
+    ));
+
+    // If startup fails, the readiness sender is dropped and the SCM receives a
+    // non-zero STOPPED status. On success, report RUNNING only after /health/ready
+    // can reach the migrated database and the listener has been bound.
+    if runtime.block_on(ready_rx).is_err() {
+        let result = runtime.block_on(service_task)?;
+        let mut stopped_status = make_status(ServiceState::Stopped);
+        stopped_status.exit_code = if result.is_ok() {
+            ServiceExitCode::Win32(0)
+        } else {
+            ServiceExitCode::Win32(1)
+        };
+        status_handle.set_service_status(stopped_status)?;
+        return result;
+    }
+
     status_handle.set_service_status(make_status(ServiceState::Running))?;
-
-    let result = runtime.block_on(run_host(async move {
-        if !*shutdown_rx.borrow() {
-            let _ = shutdown_rx.changed().await;
-        }
-        tracing::info!("Windows Service stop requested");
-    }));
-
+    let result = runtime.block_on(service_task)?;
     let mut stopped_status = make_status(ServiceState::Stopped);
     stopped_status.exit_code = if result.is_ok() {
         ServiceExitCode::Win32(0)
