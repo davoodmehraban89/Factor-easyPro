@@ -1,5 +1,5 @@
 //! Resolve configured tax policies on the business date, not the system clock.
-//! No statutory rate defaults. Not yet connected to a posting command.
+//! No statutory rate defaults. Used by the effective-dated purchase posting command.
 use chrono::NaiveDate;
 use sqlx::{Postgres, Transaction};
 use uuid::Uuid;
