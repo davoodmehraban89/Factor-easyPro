@@ -32,6 +32,7 @@ INSERT INTO journal_entries(id,company_id,document_number,business_date,descript
 INSERT INTO journal_lines(id,company_id,journal_entry_id,account_id,debit_rial,credit_rial) VALUES
 ('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000002',100000,0),
 ('00000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000003',0,100000);
+UPDATE journal_entries SET sealed=TRUE WHERE id='00000000-0000-0000-0000-000000000004';
 UPDATE company_document_sequences SET next_number=2;
 INSERT INTO idempotency_records(company_id,idempotency_key,request_hash,response_json)
 VALUES ('00000000-0000-0000-0000-000000000001','synthetic-opening',repeat('a',64),'{"document_number":1}'::jsonb);

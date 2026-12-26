@@ -124,6 +124,9 @@ fn validate_request(request: &JournalEntryRequest) -> Result<(i64, i64), &'stati
         debit = debit.checked_add(line.debit_rial).ok_or("AMOUNT_OVERFLOW")?;
         credit = credit.checked_add(line.credit_rial).ok_or("AMOUNT_OVERFLOW")?;
     }
+    if debit > domain::MAX_SAFE_INTEGER || credit > domain::MAX_SAFE_INTEGER {
+        return Err("AMOUNT_OVERFLOW");
+    }
     if debit <= 0 || debit != credit {
         return Err("JOURNAL_NOT_BALANCED");
     }
@@ -258,6 +261,10 @@ async fn create_journal_entry(
         .bind(line.debit_rial).bind(line.credit_rial)
         .execute(&mut *tx).await.map_err(PersistError::from)?;
     }
+
+    sqlx::query("UPDATE journal_entries SET sealed = TRUE WHERE company_id = $1 AND id = $2")
+        .bind(company_id).bind(entry_id)
+        .execute(&mut *tx).await.map_err(PersistError::from)?;
 
     let response = JournalEntryResponse {
         journal_entry_id: entry_id,

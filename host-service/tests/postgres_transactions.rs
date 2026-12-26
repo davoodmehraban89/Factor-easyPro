@@ -239,3 +239,39 @@ async fn injected_failure_after_sequence_and_header_writes_rolls_back_everything
     assert_eq!(idempotency_rows, 0, "idempotency reservation must roll back");
     assert_eq!(next_number, 1, "document sequence allocation must roll back");
 }
+
+#[sqlx::test(migrations = "./migrations")]
+async fn sealed_journal_rejects_balanced_append(pool: PgPool) {
+    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    let (status, response) = send(&app, company, "sealed", payload(debit, credit, 100), true).await;
+    assert_eq!(status, StatusCode::CREATED);
+    let id = Uuid::parse_str(response["journal_entry_id"].as_str().unwrap()).unwrap();
+    let result = sqlx::query("INSERT INTO journal_lines (id, company_id, journal_entry_id, account_id, debit_rial, credit_rial) VALUES ($1,$2,$3,$4,10,0),($5,$2,$3,$6,0,10)")
+        .bind(Uuid::new_v4()).bind(company).bind(id).bind(debit).bind(Uuid::new_v4()).bind(credit)
+        .execute(&pool).await;
+    assert!(result.is_err());
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM journal_lines WHERE company_id=$1 AND journal_entry_id=$2")
+        .bind(company).bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!(count, 2);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn balanced_but_unsealed_journal_cannot_commit(pool: PgPool) {
+    let (_, company, debit, credit) = seeded_app(pool.clone()).await;
+    let id = Uuid::new_v4();
+    let mut tx = pool.begin().await.unwrap();
+    sqlx::query("INSERT INTO journal_entries (id,company_id,document_number,business_date,description) VALUES ($1,$2,1,'2026-12-26','unsealed')")
+        .bind(id).bind(company).execute(&mut *tx).await.unwrap();
+    sqlx::query("INSERT INTO journal_lines (id, company_id, journal_entry_id, account_id, debit_rial, credit_rial) VALUES ($1,$2,$3,$4,10,0),($5,$2,$3,$6,0,10)")
+        .bind(Uuid::new_v4()).bind(company).bind(id).bind(debit).bind(Uuid::new_v4()).bind(credit)
+        .execute(&mut *tx).await.unwrap();
+    assert!(tx.commit().await.is_err());
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn unsafe_json_integer_total_is_rejected(pool: PgPool) {
+    let (app, company, debit, credit) = seeded_app(pool).await;
+    let (status, body) = send(&app, company, "unsafe-total", payload(debit, credit, 9_007_199_254_740_992), true).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(body["error"]["code"], "AMOUNT_OVERFLOW");
+}
