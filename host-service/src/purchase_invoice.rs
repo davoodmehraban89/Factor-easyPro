@@ -28,12 +28,12 @@ pub struct PurchaseInvoice {
     pub vat_bps: i32,
 }
 
-#[derive(Debug, Clone)]
-pub enum PurchaseTaxPolicy {
+#[derive(Debug, Clone, Copy)]
+enum PurchaseTaxPolicy<'a> {
     /// Backward-compatible single-rate mode from the invoice header.
     LegacyUniform,
     /// Resolve exactly one immutable tax rule for each invoice line.
-    EffectiveDated { tax_codes: Vec<String> },
+    EffectiveDated { tax_codes: &'a [String] },
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -66,18 +66,32 @@ pub enum InvoiceError {
 }
 
 pub async fn post_purchase_invoice(pool: &PgPool, p: &PurchaseInvoice) -> Result<PurchaseResult, InvoiceError> {
-    post_purchase_invoice_with_policy(pool, p, PurchaseTaxPolicy::LegacyUniform).await
+    post_purchase_invoice_internal(pool, p, PurchaseTaxPolicy::LegacyUniform).await
 }
 
-pub async fn post_purchase_invoice_with_policy(
+/// Post with one ordered tax code per line. The Host resolves all rules using
+/// the invoice date; clients never supply authoritative rates or rule IDs.
+pub async fn post_purchase_invoice_with_tax_policy(
     pool: &PgPool,
     p: &PurchaseInvoice,
-    policy: PurchaseTaxPolicy,
+    ordered_tax_codes: &[String],
+) -> Result<PurchaseResult, InvoiceError> {
+    post_purchase_invoice_internal(
+        pool,
+        p,
+        PurchaseTaxPolicy::EffectiveDated { tax_codes: ordered_tax_codes },
+    ).await
+}
+
+async fn post_purchase_invoice_internal(
+    pool: &PgPool,
+    p: &PurchaseInvoice,
+    policy: PurchaseTaxPolicy<'_>,
 ) -> Result<PurchaseResult, InvoiceError> {
     // Preserve the exact legacy request hash so already-posted commands remain replayable.
     // Effective-dated requests hash the tax codes and all commercial fields, but not the
     // legacy header VAT field because it is intentionally NULL/unused in this mode.
-    let hash_payload = match &policy {
+    let hash_payload = match policy {
         PurchaseTaxPolicy::LegacyUniform => serde_json::to_vec(p),
         PurchaseTaxPolicy::EffectiveDated { tax_codes } => serde_json::to_vec(&(
             p.company, p.id, p.supplier, p.warehouse, p.date, &p.lines, p.discount_rial, tax_codes,
@@ -96,7 +110,7 @@ pub async fn post_purchase_invoice_with_policy(
         return Ok(result);
     }
 
-    let (amounts, tax_rules, line_tax_rial, header_vat_bps, tax_policy_mode) = match &policy {
+    let (amounts, tax_rules, line_tax_rial, header_vat_bps, tax_policy_mode) = match policy {
         PurchaseTaxPolicy::LegacyUniform => {
             let amounts = calculate_invoice(
                 &p.lines.iter().map(|line| line.amounts.clone()).collect::<Vec<_>>(),
