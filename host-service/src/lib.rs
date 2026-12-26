@@ -177,6 +177,7 @@ async fn post_journal_entry(
         Err(PersistError::IdempotencyConflict) => api_error(StatusCode::CONFLICT, "IDEMPOTENCY_CONFLICT", "این کلید قبلاً با محتوای متفاوت استفاده شده است.", false),
         Err(PersistError::AccountScope) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "ACCOUNT_SCOPE_MISMATCH", "یک یا چند حساب به شرکت انتخاب‌شده تعلق ندارد.", false),
         Err(PersistError::AccountNotPostable) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "ACCOUNT_NOT_POSTABLE", "حساب غیرفعال یا غیرقابل ثبت است.", false),
+        Err(PersistError::PeriodUnavailable) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "FISCAL_PERIOD_UNAVAILABLE", "تاریخ سند در دوره مالی باز قرار ندارد.", false),
         Err(PersistError::Storage) => api_error(StatusCode::INTERNAL_SERVER_ERROR, "PERSISTENCE_FAILED", "ثبت سند انجام نشد؛ نتیجه با همان کلید قابل پیگیری است.", true),
     }
 }
@@ -187,6 +188,7 @@ enum PersistError {
     IdempotencyConflict,
     AccountScope,
     AccountNotPostable,
+    PeriodUnavailable,
     Storage,
 }
 
@@ -232,6 +234,10 @@ async fn create_journal_entry(
         tx.commit().await.map_err(PersistError::from)?;
         return Ok((response, true));
     }
+
+    let period: Option<Uuid> = sqlx::query_scalar("SELECT id FROM fiscal_periods WHERE company_id=$1 AND $2 BETWEEN starts_on AND ends_on AND NOT closed FOR SHARE")
+        .bind(company_id).bind(request.business_date).fetch_optional(&mut *tx).await.map_err(PersistError::from)?;
+    if period.is_none() { return Err(PersistError::PeriodUnavailable); }
 
     let accounts = sqlx::query(
         "SELECT active, postable FROM accounts WHERE company_id = $1 AND id = ANY($2) ORDER BY id FOR SHARE"

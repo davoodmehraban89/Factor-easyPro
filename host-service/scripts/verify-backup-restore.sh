@@ -24,6 +24,7 @@ done
 psql "$src" -X -v ON_ERROR_STOP=1 <<'SQL'
 BEGIN;
 INSERT INTO companies(id,name) VALUES ('00000000-0000-0000-0000-000000000001','Synthetic company');
+INSERT INTO fiscal_periods(company_id,id,name,starts_on,ends_on) VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000008','Synthetic period','2026-01-01','2026-12-31');
 INSERT INTO accounts(id,company_id,code,name) VALUES
 ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','101','Cash'),
 ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','301','Capital');
@@ -40,7 +41,7 @@ COMMIT;
 SQL
 pg_dump --format=custom --no-owner --no-acl "$src" > "$tmp/backup.dump"
 pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname="$dst" "$tmp/backup.dump"
-for table in companies accounts journal_entries journal_lines company_document_sequences idempotency_records; do
+for table in companies fiscal_periods accounts journal_entries journal_lines company_document_sequences idempotency_records; do
   for side in src dst; do
     psql "${!side}" -X -At -v ON_ERROR_STOP=1 -c "SELECT row_to_json(t)::text FROM $table t ORDER BY row_to_json(t)::text" > "$tmp/$side-$table"
   done

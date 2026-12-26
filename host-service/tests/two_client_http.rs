@@ -23,6 +23,8 @@ async fn seeded_app(pool: PgPool) -> (Router, Uuid, Uuid, Uuid) {
         .execute(&pool)
         .await
         .unwrap();
+    sqlx::query("INSERT INTO fiscal_periods(company_id,id,name,starts_on,ends_on) VALUES ($1,$2,'Synthetic period','2026-01-01','2026-12-31')")
+        .bind(company_id).bind(Uuid::new_v4()).execute(&pool).await.unwrap();
     sqlx::query(
         "INSERT INTO accounts (id, company_id, code, name) VALUES ($1, $2, '1000', 'Cash'), ($3, $2, '3000', 'Capital')",
     )

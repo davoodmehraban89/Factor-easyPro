@@ -14,6 +14,8 @@ async fn seeded_app(pool: PgPool) -> (axum::Router, Uuid, Uuid, Uuid) {
     let credit_account_id = Uuid::new_v4();
     sqlx::query("INSERT INTO companies (id, name) VALUES ($1, 'Synthetic Co')")
         .bind(company_id).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO fiscal_periods(company_id,id,name,starts_on,ends_on) VALUES ($1,$2,'Synthetic period','2026-01-01','2026-12-31')")
+        .bind(company_id).bind(Uuid::new_v4()).execute(&pool).await.unwrap();
     sqlx::query("INSERT INTO accounts (id, company_id, code, name) VALUES ($1, $2, '1000', 'Cash'), ($3, $2, '3000', 'Capital')")
         .bind(debit_account_id).bind(company_id).bind(credit_account_id).execute(&pool).await.unwrap();
     (router(AppState { pool, api_token: TOKEN.to_string() }), company_id, debit_account_id, credit_account_id)
@@ -291,4 +293,28 @@ async fn inactive_or_group_account_rejects_posting_and_allows_retry(pool: PgPool
     let (status, body) = send(&app, company, "eligibility-retry", payload(debit, credit, 100), true).await;
     assert_eq!(status, StatusCode::CREATED);
     assert_eq!(body["document_number"], 1);
+}
+
+#[sqlx::test(migrations = "./migrations")]
+async fn closed_period_rejects_new_post_but_allows_committed_replay(pool: PgPool) {
+    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    let body = payload(debit, credit, 100);
+    let mut outside = body.clone();
+    outside["business_date"] = json!("2027-01-01");
+    let (status, error) = send(&app, company, "outside", outside, true).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error["error"]["code"], "FISCAL_PERIOD_UNAVAILABLE");
+    let (status, first) = send(&app, company, "first", body.clone(), true).await;
+    assert_eq!(status, StatusCode::CREATED);
+    sqlx::query("UPDATE fiscal_periods SET closed=true WHERE company_id=$1")
+        .bind(company).execute(&pool).await.unwrap();
+    let (status, error) = send(&app, company, "new", body.clone(), true).await;
+    assert_eq!(status, StatusCode::UNPROCESSABLE_ENTITY);
+    assert_eq!(error["error"]["code"], "FISCAL_PERIOD_UNAVAILABLE");
+    let (status, replay) = send(&app, company, "first", body, true).await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(replay["journal_entry_id"], first["journal_entry_id"]);
+    let next: i64 = sqlx::query_scalar("SELECT next_number FROM company_document_sequences WHERE company_id=$1")
+        .bind(company).fetch_one(&pool).await.unwrap();
+    assert_eq!(next, 2);
 }
