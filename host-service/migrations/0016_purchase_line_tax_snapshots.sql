@@ -129,6 +129,8 @@ BEGIN
                     OR l.tax_rate_bps_snapshot IS DISTINCT FROM r.rate_bps
                     OR l.tax_classification_snapshot IS DISTINCT FROM r.classification
                     OR l.tax_legal_reference_snapshot IS DISTINCT FROM r.legal_reference
+                    OR h.business_date < l.tax_effective_from_snapshot
+                    OR h.business_date >= l.tax_effective_to_snapshot
                     OR l.tax_base_rial IS DISTINCT FROM l.net_rial
                   )
            )
