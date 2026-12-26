@@ -18,6 +18,8 @@ pub const API_VERSION: &str = "v1";
 pub mod domain;
 pub mod inventory;
 pub mod purchase;
+pub mod invoice_math;
+pub mod purchase_invoice;
 
 #[derive(Clone)]
 pub struct AppState {
