@@ -130,24 +130,24 @@ async fn legacy_purchase_tax_mode_is_explicit_and_does_not_infer_line_rules(pool
 }
 
 
-async fn add_tax_rule(
-    pool: &PgPool,
-    company: Uuid,
-    code: &str,
+struct TaxRuleSeed<'a> {
+    code: &'a str,
     version: i32,
-    effective_from: &str,
-    effective_to: &str,
+    effective_from: &'a str,
+    effective_to: &'a str,
     rate_bps: i32,
-    classification: &str,
-) -> Uuid {
+    classification: &'a str,
+}
+
+async fn add_tax_rule(pool: &PgPool, company: Uuid, seed: TaxRuleSeed<'_>) -> Uuid {
     let id = Uuid::new_v4();
-    let from = NaiveDate::parse_from_str(effective_from, "%Y-%m-%d").unwrap();
-    let to = NaiveDate::parse_from_str(effective_to, "%Y-%m-%d").unwrap();
+    let from = NaiveDate::parse_from_str(seed.effective_from, "%Y-%m-%d").unwrap();
+    let to = NaiveDate::parse_from_str(seed.effective_to, "%Y-%m-%d").unwrap();
     sqlx::query(
         "INSERT INTO tax_rules(company_id,id,code,version,effective_from,effective_to,rate_bps,classification,legal_reference)
          VALUES($1,$2,$3,$4,$5,$6,$7,$8,'Synthetic integration-test policy; not a legal rate')"
     )
-    .bind(company).bind(id).bind(code).bind(version).bind(from).bind(to).bind(rate_bps).bind(classification)
+    .bind(company).bind(id).bind(seed.code).bind(seed.version).bind(from).bind(to).bind(seed.rate_bps).bind(seed.classification)
     .execute(pool).await.unwrap();
     id
 }
@@ -157,9 +157,9 @@ async fn effective_dated_purchase_resolves_per_line_snapshots_and_replays(pool: 
     let mut p = fixture(&pool).await;
     // The legacy header rate is deliberately irrelevant in effective-dated mode.
     p.vat_bps = 0;
-    let old_standard = add_tax_rule(&pool, p.company, "STANDARD", 1, "2026-01-01", "2026-07-01", 900, "taxable").await;
-    let current_standard = add_tax_rule(&pool, p.company, "STANDARD", 2, "2026-07-01", "2027-01-01", 1000, "taxable").await;
-    let exempt = add_tax_rule(&pool, p.company, "EXEMPT", 1, "2026-01-01", "2027-01-01", 0, "exempt").await;
+    let old_standard = add_tax_rule(&pool, p.company, TaxRuleSeed { code: "STANDARD", version: 1, effective_from: "2026-01-01", effective_to: "2026-07-01", rate_bps: 900, classification: "taxable" }).await;
+    let current_standard = add_tax_rule(&pool, p.company, TaxRuleSeed { code: "STANDARD", version: 2, effective_from: "2026-07-01", effective_to: "2027-01-01", rate_bps: 1000, classification: "taxable" }).await;
+    let exempt = add_tax_rule(&pool, p.company, TaxRuleSeed { code: "EXEMPT", version: 1, effective_from: "2026-01-01", effective_to: "2027-01-01", rate_bps: 0, classification: "exempt" }).await;
     assert_ne!(old_standard, current_standard);
 
     let policy = PurchaseTaxPolicy::EffectiveDated {
