@@ -76,3 +76,13 @@ async fn invalid_windows_and_classifications_rejected(pool: PgPool) {
     assert!(rule(&pool,c,"STANDARD",1,("2026-01-01","2027-01-01"),10001,"taxable").await.is_err());
     rule(&pool,c,"ZERO",1,("2026-01-01","2027-01-01"),0,"zero_rated").await.unwrap();
 }
+
+#[sqlx::test(migrations="./migrations")]
+async fn adjacent_effective_windows_are_allowed_but_overlap_is_not(pool: PgPool) {
+    let c=company(&pool).await;
+    rule(&pool,c,"VAT",1,("2026-01-01","2026-07-01"),900,"taxable").await.unwrap();
+    rule(&pool,c,"VAT",2,("2026-07-01","2027-01-01"),1000,"taxable").await.unwrap();
+    assert!(rule(&pool,c,"VAT",3,("2026-06-30","2027-02-01"),1200,"taxable").await.is_err());
+    let n:i64=sqlx::query_scalar("SELECT count(*) FROM tax_rules WHERE company_id=$1 AND code='VAT'").bind(c).fetch_one(&pool).await.unwrap();
+    assert_eq!(n,2);
+}
