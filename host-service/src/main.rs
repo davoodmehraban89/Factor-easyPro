@@ -1,14 +1,20 @@
 use factor_easypro_host::{connect_and_migrate, router, AppState};
 use sqlx::postgres::PgPoolOptions;
-use std::{env, net::SocketAddr, time::Duration};
+use std::{env, error::Error, future::Future, net::SocketAddr, time::Duration};
 use tracing_subscriber::EnvFilter;
 
-#[tokio::main]
-async fn main() -> Result<(), Box<dyn std::error::Error>> {
+const DEFAULT_BIND: &str = "127.0.0.1:8787";
+
+fn initialize_logging() {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::try_from_default_env().unwrap_or_else(|_| EnvFilter::new("info")))
         .init();
+}
 
+async fn run_host<F>(shutdown: F) -> Result<(), Box<dyn Error>>
+where
+    F: Future<Output = ()> + Send + 'static,
+{
     let database_url = env::var("FACTOR_HOST_DATABASE_URL")
         .map_err(|_| "FACTOR_HOST_DATABASE_URL is required")?;
     let api_token = env::var("FACTOR_HOST_API_TOKEN")
@@ -18,7 +24,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     }
 
     let bind: SocketAddr = env::var("FACTOR_HOST_BIND")
-        .unwrap_or_else(|_| "127.0.0.1:8787".to_string())
+        .unwrap_or_else(|_| DEFAULT_BIND.to_string())
         .parse()?;
     if !bind.ip().is_loopback() {
         return Err("This proof-of-concept refuses non-loopback binding. LAN exposure requires TLS, client enrollment and security review.".into());
@@ -34,11 +40,93 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let app = router(AppState { pool, api_token });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(address = %bind, "Factor-easyPro Host PoC listening on loopback only");
-    axum::serve(listener, app).with_graceful_shutdown(shutdown_signal()).await?;
+    axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
     Ok(())
 }
 
-async fn shutdown_signal() {
-    let _ = tokio::signal::ctrl_c().await;
-    tracing::info!("shutdown signal received");
+#[cfg(not(windows))]
+#[tokio::main]
+async fn main() -> Result<(), Box<dyn Error>> {
+    initialize_logging();
+    run_host(async {
+        let _ = tokio::signal::ctrl_c().await;
+        tracing::info!("shutdown signal received");
+    })
+    .await
+}
+
+#[cfg(windows)]
+fn main() -> Result<(), Box<dyn Error>> {
+    if env::args().any(|arg| arg == "--console") {
+        initialize_logging();
+        let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+        return runtime.block_on(run_host(async {
+            let _ = tokio::signal::ctrl_c().await;
+            tracing::info!("console shutdown signal received");
+        }));
+    }
+
+    windows_service::service_dispatcher::start(SERVICE_NAME, ffi_service_main)?;
+    Ok(())
+}
+
+#[cfg(windows)]
+const SERVICE_NAME: &str = "FactorEasyProHost";
+
+#[cfg(windows)]
+windows_service::define_windows_service!(ffi_service_main, service_main);
+
+#[cfg(windows)]
+fn service_main(_arguments: Vec<std::ffi::OsString>) {
+    if let Err(error) = run_windows_service() {
+        eprintln!("Factor-easyPro Host service stopped with error: {error}");
+    }
+}
+
+#[cfg(windows)]
+fn run_windows_service() -> Result<(), Box<dyn Error>> {
+    use windows_service::{
+        service::{
+            ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus,
+            ServiceType,
+        },
+        service_control_handler::{self, ServiceControlHandlerResult},
+    };
+
+    initialize_logging();
+
+    let (shutdown_tx, mut shutdown_rx) = tokio::sync::watch::channel(false);
+    let handler = move |control| match control {
+        ServiceControl::Stop => {
+            let _ = shutdown_tx.send(true);
+            ServiceControlHandlerResult::NoError
+        }
+        ServiceControl::Interrogate => ServiceControlHandlerResult::NoError,
+        _ => ServiceControlHandlerResult::NotImplemented,
+    };
+    let status_handle = service_control_handler::register(SERVICE_NAME, handler)?;
+
+    let make_status = |state| ServiceStatus {
+        service_type: ServiceType::OWN_PROCESS,
+        current_state: state,
+        controls_accepted: ServiceControlAccept::STOP,
+        exit_code: ServiceExitCode::Win32(0),
+        checkpoint: 0,
+        wait_hint: Duration::from_secs(10),
+        process_id: None,
+    };
+
+    status_handle.set_service_status(make_status(ServiceState::StartPending))?;
+    let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
+    status_handle.set_service_status(make_status(ServiceState::Running))?;
+
+    let result = runtime.block_on(run_host(async move {
+        if !*shutdown_rx.borrow() {
+            let _ = shutdown_rx.changed().await;
+        }
+        tracing::info!("Windows Service stop requested");
+    }));
+
+    status_handle.set_service_status(make_status(ServiceState::Stopped))?;
+    result
 }
