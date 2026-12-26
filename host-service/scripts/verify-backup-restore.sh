@@ -33,6 +33,8 @@ INSERT INTO journal_lines(id,company_id,journal_entry_id,account_id,debit_rial,c
 ('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000002',100000,0),
 ('00000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000003',0,100000);
 UPDATE company_document_sequences SET next_number=2;
+INSERT INTO idempotency_records(company_id,idempotency_key,request_hash,response_json)
+VALUES ('00000000-0000-0000-0000-000000000001','synthetic-opening',repeat('a',64),'{"document_number":1}'::jsonb);
 COMMIT;
 SQL
 pg_dump --format=custom --no-owner --no-acl "$src" > "$tmp/backup.dump"
@@ -45,3 +47,16 @@ for table in companies accounts journal_entries journal_lines company_document_s
 done
 [[ "$(psql "$dst" -X -At -c 'SELECT sum(debit_rial),sum(credit_rial),count(*) FROM journal_lines')" == '100000|100000|2' ]]
 echo "Backup restore reconciliation passed"
+
+# Verify restored constraints still reject unbalanced postings.
+if psql "$dst" -X -v ON_ERROR_STOP=1 <<'SQL'
+INSERT INTO journal_entries(id,company_id,document_number,business_date,description)
+VALUES ('00000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000001',2,'2026-12-26','Invalid empty posting');
+SQL
+then
+  echo "Restored database accepted an invalid posting" >&2
+  exit 1
+fi
+[[ "$(psql "$dst" -X -At -c 'SELECT count(*) FROM journal_entries')" == '1' ]]
+[[ "$(psql "$dst" -X -At -c 'SELECT next_number FROM company_document_sequences')" == '2' ]]
+echo "Restored financial constraints and sequence verified"
