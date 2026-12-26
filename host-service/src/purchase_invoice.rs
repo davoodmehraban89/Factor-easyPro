@@ -88,7 +88,31 @@ async fn post_purchase_invoice_internal(
     p: &PurchaseInvoice,
     policy: PurchaseTaxPolicy<'_>,
 ) -> Result<PurchaseResult, InvoiceError> {
-    // Preserve the exact legacy request hash so already-posted commands remain replayable.
+    // Preserve legacy validation order as well as its exact request hash: invalid
+    // legacy amounts must fail before an existing command can produce a replay conflict.
+    let legacy_amounts = match policy {
+        PurchaseTaxPolicy::LegacyUniform => {
+            let amounts = calculate_invoice(
+                &p.lines.iter().map(|line| line.amounts.clone()).collect::<Vec<_>>(),
+                p.discount_rial,
+                p.vat_bps,
+            )?;
+            crate::domain::positive_amount_rial(amounts.total_rial)?;
+            Some(amounts)
+        }
+        PurchaseTaxPolicy::EffectiveDated { tax_codes } => {
+            // Reject oversized or structurally incomplete commands before opening a
+            // transaction or issuing one rule lookup per line.
+            if p.lines.is_empty() || p.lines.len() > 250 {
+                return Err(InvoiceError::Amount(crate::domain::DomainError::InvalidAmount));
+            }
+            if tax_codes.len() != p.lines.len() {
+                return Err(InvoiceError::TaxCodeCount);
+            }
+            None
+        }
+    };
+
     // Effective-dated requests hash the tax codes and all commercial fields, but not the
     // legacy header VAT field because it is intentionally NULL/unused in this mode.
     let hash_payload = match policy {
@@ -112,17 +136,10 @@ async fn post_purchase_invoice_internal(
 
     let (amounts, tax_rules, line_tax_rial, header_vat_bps, tax_policy_mode) = match policy {
         PurchaseTaxPolicy::LegacyUniform => {
-            let amounts = calculate_invoice(
-                &p.lines.iter().map(|line| line.amounts.clone()).collect::<Vec<_>>(),
-                p.discount_rial,
-                p.vat_bps,
-            )?;
+            let amounts = legacy_amounts.ok_or(InvoiceError::Amount(crate::domain::DomainError::InvalidAmount))?;
             (amounts, None, None, Some(p.vat_bps), "legacy_uniform")
         }
         PurchaseTaxPolicy::EffectiveDated { tax_codes } => {
-            if tax_codes.len() != p.lines.len() {
-                return Err(InvoiceError::TaxCodeCount);
-            }
             let mut rules = Vec::with_capacity(tax_codes.len());
             for code in tax_codes {
                 rules.push(resolve_tax_rule(&mut tx, p.company, code, p.date).await?);
@@ -133,6 +150,7 @@ async fn post_purchase_invoice_internal(
                 p.discount_rial,
                 &rates,
             )?;
+            crate::domain::positive_amount_rial(taxed.amounts.total_rial)?;
             (taxed.amounts, Some(rules), Some(taxed.line_tax_rial), None, "effective_dated")
         }
     };
