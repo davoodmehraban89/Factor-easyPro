@@ -147,7 +147,7 @@ async fn two_http_clients_with_distinct_commands_receive_unique_document_numbers
     assert_eq!(numbers, vec![1, 2]);
 
     let (debit_total, credit_total, entry_count): (i64, i64, i64) = sqlx::query_as(
-        "SELECT COALESCE(SUM(l.debit_rial),0), COALESCE(SUM(l.credit_rial),0), COUNT(DISTINCT e.id) FROM journal_entries e JOIN journal_lines l ON l.company_id=e.company_id AND l.journal_entry_id=e.id WHERE e.company_id=$1",
+        "SELECT COALESCE(SUM(l.debit_rial),0)::BIGINT, COALESCE(SUM(l.credit_rial),0)::BIGINT, COUNT(DISTINCT e.id)::BIGINT FROM journal_entries e JOIN journal_lines l ON l.company_id=e.company_id AND l.journal_entry_id=e.id WHERE e.company_id=$1",
     )
     .bind(company)
     .fetch_one(&pool)
