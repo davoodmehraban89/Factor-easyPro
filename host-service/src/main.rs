@@ -127,6 +127,13 @@ fn run_windows_service() -> Result<(), Box<dyn Error>> {
         tracing::info!("Windows Service stop requested");
     }));
 
-    status_handle.set_service_status(make_status(ServiceState::Stopped))?;
+    let mut stopped_status = make_status(ServiceState::Stopped);
+    stopped_status.exit_code = if result.is_ok() {
+        ServiceExitCode::Win32(0)
+    } else {
+        // A non-zero service exit code allows the configured SCM recovery actions to run.
+        ServiceExitCode::Win32(1)
+    };
+    status_handle.set_service_status(stopped_status)?;
     result
 }
