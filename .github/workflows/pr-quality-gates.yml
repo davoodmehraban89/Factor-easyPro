@@ -138,15 +138,21 @@ jobs:
           if ($LASTEXITCODE -eq 0) { throw 'Unsafe binding accepted' }
           Get-FileHash $exe -Algorithm SHA256 | ForEach-Object { $_.Hash + '  factor-easypro-host.exe' } | Set-Content host-service/target/release/HOST-SHA256.txt
           exit 0
+      - name: Stage standalone Host preview bundle
+        shell: pwsh
+        run: |
+          $stage = Join-Path $PWD 'factor-host-windows-preview'
+          New-Item -ItemType Directory -Path $stage -Force | Out-Null
+          Copy-Item 'host-service/target/release/factor-easypro-host.exe' $stage
+          Copy-Item 'host-service/target/release/HOST-SHA256.txt' $stage
+          Copy-Item 'host-service/scripts/install-host-service.ps1' $stage
+          Copy-Item 'host-service/scripts/uninstall-host-service.ps1' $stage
+          Copy-Item 'host-service/README_FA.md' $stage
       - name: Upload standalone Host preview (not an installer)
         uses: actions/upload-artifact@v4
         with:
           name: factor-host-windows-preview
-          path: |
-            host-service/target/release/factor-easypro-host.exe
-            host-service/target/release/HOST-SHA256.txt
-            host-service/scripts/install-host-service.ps1
-            host-service/scripts/uninstall-host-service.ps1
+          path: factor-host-windows-preview/*
           if-no-files-found: error
           retention-days: 7
       - name: Clean install
