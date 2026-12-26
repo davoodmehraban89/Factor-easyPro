@@ -85,7 +85,7 @@ jobs:
       - name: Upload formatted Host source snapshot for review
         uses: actions/upload-artifact@v4
         with:
-          name: host-service-rustfmt-snapshot
+          name: host-service-rustfmt-snapshot-${{ matrix.postgres-version }}
           path: |
             host-service/src/lib.rs
             host-service/src/main.rs
@@ -95,6 +95,11 @@ jobs:
         run: cargo fmt --manifest-path host-service/Cargo.toml -- --check
       - name: PostgreSQL migration and transaction tests
         run: cargo test --locked --manifest-path host-service/Cargo.toml
+      - name: Verify backup and restore on PostgreSQL
+        run: |
+          docker exec "${{ job.services.postgres.id }}" pg_dump --version
+          docker cp host-service "${{ job.services.postgres.id }}:/tmp/host-service"
+          docker exec -w /tmp -e DATABASE_URL=postgres://postgres:postgres@localhost:5432/factor_host_test "${{ job.services.postgres.id }}" bash host-service/scripts/verify-backup-restore.sh
       - name: Clippy
         run: cargo clippy --locked --manifest-path host-service/Cargo.toml --all-targets -- -D warnings
 
