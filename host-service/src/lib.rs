@@ -16,6 +16,7 @@ use uuid::Uuid;
 pub const API_VERSION: &str = "v1";
 
 pub mod domain;
+pub mod inventory;
 
 #[derive(Clone)]
 pub struct AppState {
