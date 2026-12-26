@@ -2,7 +2,7 @@
 //! Effective-dated tax rules are selected explicitly by company, code and invoice date.
 use crate::{post_journal_in_transaction, JournalEntryRequest, JournalLineRequest};
 use crate::invoice_math::{add_amount, calculate_invoice, calculate_invoice_by_tax_rates, InvoiceLineInput};
-use crate::tax::{resolve_tax_rule, TaxPolicyError, TaxRule};
+use crate::tax::{resolve_tax_rule, TaxPolicyError};
 use crate::inventory::{apply_in_transaction, StockDirection, StockMovementCommand};
 use chrono::NaiveDate;
 use sha2::{Digest,Sha256};
