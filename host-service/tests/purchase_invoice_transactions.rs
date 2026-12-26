@@ -114,3 +114,17 @@ async fn cannot_append_movement_to_sealed_purchase(pool: PgPool) {
     let qty:i64=sqlx::query_scalar("SELECT quantity_milli FROM inventory_balances WHERE company_id=$1 AND warehouse_id=$2 AND product_id=$3").bind(p.company).bind(p.warehouse).bind(p.lines[0].product_id).fetch_one(&pool).await.unwrap();
     assert_eq!(qty,2000);
 }
+
+#[sqlx::test(migrations="./migrations")]
+async fn legacy_purchase_tax_mode_is_explicit_and_does_not_infer_line_rules(pool:PgPool) {
+    let p=fixture(&pool).await;
+    post_purchase_invoice(&pool,&p).await.unwrap();
+    let mode:String=sqlx::query_scalar("SELECT tax_policy_mode FROM purchase_invoices WHERE company_id=$1 AND id=$2")
+        .bind(p.company).bind(p.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(mode,"legacy_uniform");
+    let (header_rate, snapshots):(Option<i32>,i64)=sqlx::query_as(
+        "SELECT i.vat_bps,(SELECT count(*) FROM purchase_invoice_lines l WHERE l.company_id=i.company_id AND l.invoice_id=i.id AND l.tax_rule_id IS NOT NULL) FROM purchase_invoices i WHERE i.company_id=$1 AND i.id=$2"
+    ).bind(p.company).bind(p.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(header_rate,Some(1000));
+    assert_eq!(snapshots,0);
+}

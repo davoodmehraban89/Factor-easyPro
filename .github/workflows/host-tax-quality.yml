@@ -1,0 +1,55 @@
+name: Host tax policy — focused quality gate
+on:
+  push:
+    branches:
+      - feat/issue-203-tax-policy
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  tax-math:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run invoice arithmetic and domain tests
+        run: cargo test --manifest-path host-service/Cargo.toml --lib
+
+  tax-postgres:
+    runs-on: ubuntu-latest
+    timeout-minutes: 25
+    strategy:
+      fail-fast: false
+      matrix:
+        postgres: ['16', '18']
+    services:
+      postgres:
+        image: postgres:${{ matrix.postgres }}
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: factor_host_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d factor_host_test"
+          --health-interval 10s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgres://postgres:postgres@localhost:5432/factor_host_test
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Run full Host suite including tax policy integration
+        run: cargo test --manifest-path host-service/Cargo.toml
+      - name: Verify backup and restore
+        run: |
+          docker cp host-service/migrations "${{ job.services.postgres.id }}:/tmp/migrations"
+          docker cp host-service/scripts/verify-backup-restore.sh "${{ job.services.postgres.id }}:/tmp/verify-backup-restore.sh"
+          docker exec -w /tmp -e DATABASE_URL=postgres://postgres:postgres@localhost:5432/factor_host_test "${{ job.services.postgres.id }}" bash -c 'mkdir -p host-service/migrations && cp migrations/*.sql host-service/migrations/ && bash verify-backup-restore.sh'
+      - name: Clippy
+        run: cargo clippy --manifest-path host-service/Cargo.toml --all-targets -- -D warnings
