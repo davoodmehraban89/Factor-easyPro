@@ -34,7 +34,8 @@ Copy-Item -LiteralPath $sourceExe -Destination $targetExe -Force
 if ($LASTEXITCODE -ne 0) { throw 'Windows Service registration failed.' }
 & sc.exe description $serviceName 'Factor-easyPro local Host prototype; loopback-only, not production-ready.'
 if ($LASTEXITCODE -ne 0) { throw 'Could not set service description.' }
-& sc.exe failure $serviceName reset= 86400 actions= restart/5000/restart/15000/''/0 | Out-Null
+& sc.exe failure $serviceName reset= 86400 actions= restart/5000/restart/15000 | Out-Null
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure Windows Service recovery actions.' }
 
 Write-Host 'Host service registered but NOT started.'
 Write-Host 'Before starting, provision FACTOR_HOST_DATABASE_URL and FACTOR_HOST_API_TOKEN in the machine service environment.'
