@@ -129,12 +129,12 @@ jobs:
         run: |
           $exe = Resolve-Path 'host-service/target/release/factor-easypro-host.exe'
           Remove-Item Env:FACTOR_HOST_DATABASE_URL -ErrorAction SilentlyContinue
-          & $exe
+          & $exe --console
           if ($LASTEXITCODE -eq 0) { throw 'Missing configuration accepted' }
           $env:FACTOR_HOST_DATABASE_URL = 'postgres://invalid:invalid@127.0.0.1:1/invalid'
           $env:FACTOR_HOST_API_TOKEN = 'synthetic-ci-token-at-least-32-bytes'
           $env:FACTOR_HOST_BIND = '0.0.0.0:8787'
-          & $exe
+          & $exe --console
           if ($LASTEXITCODE -eq 0) { throw 'Unsafe binding accepted' }
           Get-FileHash $exe -Algorithm SHA256 | ForEach-Object { $_.Hash + '  factor-easypro-host.exe' } | Set-Content host-service/target/release/HOST-SHA256.txt
           exit 0
@@ -145,6 +145,8 @@ jobs:
           path: |
             host-service/target/release/factor-easypro-host.exe
             host-service/target/release/HOST-SHA256.txt
+            host-service/scripts/install-host-service.ps1
+            host-service/scripts/uninstall-host-service.ps1
           if-no-files-found: error
           retention-days: 7
       - name: Clean install
