@@ -81,14 +81,18 @@ Body:
 
 در این PoC تاریخ API میلادی ISO است؛ قرارداد تاریخ شمسی و نگاشت canonical باید پیش از ادغام UI در لایه domain تثبیت شود.
 
-## گیت بعدی
+## وضعیت آزمون‌ها و گیت‌های باقی‌مانده
 
-- race واقعی دو درخواست هم‌زمان با کلیدهای یکسان و متفاوت؛
-- fault injection در مرزهای transaction و اثبات rollback؛
-- تست بازیابی PostgreSQL از backup؛
-- authentication واقعی با هویت کاربر و مجوز شرکت؛
-- Windows service lifecycle، secret store، TLS و client enrollment؛
-- schema/domain migration و reconciliation از IndexedDB؛
-- benchmark داده مصنوعی و اتصال Tauri Client.
+در CI روی PostgreSQL 16 و 18، آزمون‌های تراکنش، idempotency، جداسازی شرکت، ثبت هم‌زمان دو Client مستقل، بازیابی پس از قطع پاسخ، Backup/Restore و Clippy موفق شده‌اند. فایل اجرایی x64 ویندوز نیز ساخته شده و کنترل ردکردن تنظیمات ناقص و bind غیر loopback در CI موفق بوده است.
+
+آرشیو Host یک بسته مستقل آزمایشگاهی است. نصب‌کننده Tauri فعلی، برنامه Client نسخه 2.0.3 را می‌سازد و هنوز Host را در خود نصب نمی‌کند. ثبت و حذف Windows Service با اسکریپت‌های جدا انجام می‌شود؛ اجرای واقعی سرویس زیر SCM روی Windows VM همراه با PostgreSQL هنوز آزمون میدانی نشده است.
+
+گیت‌های بعدی:
+- آزمون واقعی نصب، شروع، توقف، بازیابی پس از خطا، ارتقا و حذف Windows Service روی Windows VM؛
+- secret store امن (مانند DPAPI)، TLS، هویت مستقل کاربران/دستگاه‌ها، enrollment و مجوز ریزدانه؛
+- endpointهای دامنه‌ای فروش، خرید، دریافت، پرداخت، خزانه و انبار با اثرات مالی/موجودی اتمیک؛
+- مهاجرت schema/domain و reconciliation داده‌های IndexedDB با گزارش اختلاف؛
+- اتصال Tauri Client به Host و بسته نصب یکپارچه Host/Client؛
+- benchmark بار و مقایسه PostgreSQL با SQL Server Express پیش از تثبیت موتور نهایی.
 
 تا عبور از این گیت‌ها، سرویس را در معرض شبکه قرار ندهید و برای داده واقعی استفاده نکنید.
