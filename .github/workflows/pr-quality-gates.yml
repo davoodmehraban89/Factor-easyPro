@@ -164,14 +164,11 @@ jobs:
           Copy-Item 'host-service/target/release/HOST-SHA256.txt' $stage
           Copy-Item 'host-service/scripts/install-host-service.ps1' $stage
           Copy-Item 'host-service/scripts/uninstall-host-service.ps1' $stage
-          Copy-Item 'host-service/scripts/verify-windows-service-runtime.ps1' $stage
           Copy-Item 'host-service/README_FA.md' $stage
       - name: Start Windows Host service with PostgreSQL and verify readiness, stop and uninstall
         shell: pwsh
         run: |
-          $stage = Join-Path $PWD 'factor-host-windows-preview'
-          $runtimeTest = Join-Path $stage 'verify-windows-service-runtime.ps1'
-          & $runtimeTest -InstallDirectory (Join-Path $env:RUNNER_TEMP 'FactorEasyProHostServiceRuntimeTest') -Port 18787
+          & 'host-service/scripts/verify-windows-service-runtime.ps1' -InstallDirectory (Join-Path $env:RUNNER_TEMP 'FactorEasyProHostServiceRuntimeTest') -Port 18787
       - name: Upload standalone Host preview (not an installer)
         uses: actions/upload-artifact@v4
         with:
