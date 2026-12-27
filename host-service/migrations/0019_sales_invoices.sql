@@ -5,7 +5,6 @@ CREATE TABLE sales_account_mappings (
     role TEXT NOT NULL CHECK (role IN ('receivable','goods_revenue','service_revenue','output_vat','cogs','inventory')),
     account_id UUID NOT NULL,
     PRIMARY KEY (company_id,role),
-    UNIQUE (company_id,account_id),
     FOREIGN KEY (company_id,account_id) REFERENCES accounts(company_id,id) ON DELETE RESTRICT
 );
 
@@ -28,6 +27,7 @@ CREATE TABLE sales_invoices (
     net_rial BIGINT NOT NULL CHECK (net_rial = subtotal_rial-discount_rial),
     vat_rial BIGINT NOT NULL CHECK (vat_rial BETWEEN 0 AND 9007199254740991),
     total_rial BIGINT NOT NULL CHECK (total_rial = net_rial+vat_rial AND total_rial BETWEEN 1 AND 9007199254740991),
+    cogs_total_rial BIGINT NOT NULL DEFAULT 0 CHECK (cogs_total_rial BETWEEN 0 AND 9007199254740991),
     tax_policy_mode TEXT NOT NULL DEFAULT 'effective_dated' CHECK (tax_policy_mode='effective_dated'),
     sealed BOOLEAN NOT NULL DEFAULT FALSE,
     PRIMARY KEY (company_id,id),
@@ -95,7 +95,6 @@ CREATE TABLE sales_invoice_account_snapshots (
     role TEXT NOT NULL CHECK (role IN ('receivable','goods_revenue','service_revenue','output_vat','cogs','inventory')),
     account_id UUID NOT NULL,
     PRIMARY KEY (company_id,invoice_id,role),
-    UNIQUE (company_id,invoice_id,account_id),
     FOREIGN KEY (company_id,invoice_id) REFERENCES sales_invoices(company_id,id) ON DELETE RESTRICT,
     FOREIGN KEY (company_id,account_id) REFERENCES accounts(company_id,id) ON DELETE RESTRICT
 );
@@ -344,6 +343,21 @@ BEGIN
     WHERE company_id=c AND invoice_id=invoice_uuid;
 
     IF EXISTS (
+        SELECT 1
+        FROM sales_invoice_account_snapshots a
+        JOIN sales_invoice_account_snapshots b
+          ON b.company_id=a.company_id AND b.invoice_id=a.invoice_id
+         AND b.account_id=a.account_id AND a.role<b.role
+        WHERE a.company_id=c AND a.invoice_id=invoice_uuid
+          AND NOT (
+            a.role IN ('goods_revenue','service_revenue')
+            AND b.role IN ('goods_revenue','service_revenue')
+          )
+    ) THEN
+        RAISE EXCEPTION 'A sales account cannot serve incompatible posting roles' USING ERRCODE='23514';
+    END IF;
+
+    IF EXISTS (
         WITH required_roles(role,debit,credit) AS (
             VALUES ('receivable',h.total_rial::numeric,0::numeric),
                    ('goods_revenue',0::numeric,goods_revenue),
@@ -351,12 +365,15 @@ BEGIN
                    ('output_vat',0::numeric,h.vat_rial::numeric),
                    ('cogs',cogs_total,0::numeric),
                    ('inventory',0::numeric,cogs_total)
-        ), expected AS (
+        ), expected_raw AS (
             SELECT s.account_id,r.debit,r.credit
             FROM required_roles r
             LEFT JOIN sales_invoice_account_snapshots s
               ON s.company_id=c AND s.invoice_id=invoice_uuid AND s.role=r.role
             WHERE r.debit<>0 OR r.credit<>0
+        ), expected AS (
+            SELECT account_id,sum(debit) AS debit,sum(credit) AS credit
+            FROM expected_raw GROUP BY account_id
         ), actual AS (
             SELECT account_id,sum(debit_rial) AS debit,sum(credit_rial) AS credit
             FROM journal_lines
@@ -477,6 +494,7 @@ BEGIN
     IF NOT h.sealed OR n=0
        OR s IS DISTINCT FROM h.subtotal_rial::numeric
        OR v IS DISTINCT FROM h.net_rial::numeric
+       OR h.cogs_total_rial IS DISTINCT FROM cogs_total::numeric
        OR debit_total IS DISTINCT FROM (h.total_rial::numeric+cogs_total)
        OR credit_total IS DISTINCT FROM (h.total_rial::numeric+cogs_total)
        OR NOT EXISTS (
