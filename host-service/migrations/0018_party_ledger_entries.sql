@@ -153,7 +153,7 @@ AFTER INSERT OR UPDATE ON purchase_invoices
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION verify_purchase_party_ledger();
 
-CREATE FUNCTION verify_purchase_receipt_party_ledger() RETURNS trigger AS $
+CREATE FUNCTION verify_purchase_receipt_party_ledger() RETURNS trigger AS $$
 DECLARE
     e party_ledger_entries%ROWTYPE;
     n BIGINT;
@@ -178,7 +178,7 @@ BEGIN
     END IF;
     RETURN NULL;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE CONSTRAINT TRIGGER purchase_receipt_party_ledger_complete
 AFTER INSERT ON purchase_receipts
