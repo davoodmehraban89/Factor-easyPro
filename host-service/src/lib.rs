@@ -344,7 +344,7 @@ pub(crate) async fn lock_journal_context(
          ORDER BY id FOR SHARE"
     )
     .bind(company_id)
-    .bind(account_ids)
+    .bind(account_ids.to_vec())
     .fetch_all(&mut **tx)
     .await
     .map_err(|_| ())?;
