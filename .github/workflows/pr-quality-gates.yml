@@ -168,7 +168,7 @@ jobs:
       - name: Start Windows Host service with PostgreSQL and verify readiness, stop and uninstall
         shell: pwsh
         run: |
-          & 'host-service/scripts/verify-windows-service-runtime.ps1' -InstallDirectory (Join-Path $env:RUNNER_TEMP 'FactorEasyProHostServiceRuntimeTest') -Port 18787
+          & 'host-service/scripts/verify-windows-service-runtime.ps1' -InstallDirectory (Join-Path $env:ProgramFiles 'FactorEasyProHostServiceRuntimeTest') -Port 18787
       - name: Upload standalone Host preview (not an installer)
         uses: actions/upload-artifact@v4
         with:
