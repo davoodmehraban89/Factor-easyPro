@@ -316,7 +316,7 @@ async fn post_journal_in_transaction(
 }
 
 /// Acquire journal-side locks before a domain command locks inventory rows.
-—/// This keeps purchase and sales lock ordering consistent and avoids a
+/// This keeps purchase and sales lock ordering consistent and avoids a
 /// period/account/sequence ↔ inventory deadlock under concurrent posting.
 pub(crate) async fn lock_journal_context(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
