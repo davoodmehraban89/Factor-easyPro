@@ -182,6 +182,7 @@ ALTER TABLE host_security_audit_events
         OR (
             company_id IS NOT NULL
             AND actor_user_id IS NOT NULL
+            AND target_type IS NOT NULL
             AND target_type IN ('journal_entry','stock_movement','party_ledger_entry','purchase_receipt','purchase_invoice','sales_invoice')
             AND target_id IS NOT NULL
         )
