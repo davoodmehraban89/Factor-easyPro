@@ -1,14 +1,24 @@
 [CmdletBinding()]
 param(
     [string]$InstallDirectory = "$env:RUNNER_TEMP\FactorEasyProHostServiceRuntimeTest",
+    [string]$StageDirectory = '',
     [int]$Port = 18787
 )
 
 $ErrorActionPreference = 'Stop'
 $serviceName = 'FactorEasyProHost'
-$stageDirectory = $PSScriptRoot
+if ([string]::IsNullOrWhiteSpace($StageDirectory)) {
+    $stageDirectory = $PSScriptRoot
+} else {
+    $stageDirectory = (Resolve-Path -LiteralPath $StageDirectory).Path
+}
 $installScript = Join-Path $stageDirectory 'install-host-service.ps1'
 $uninstallScript = Join-Path $stageDirectory 'uninstall-host-service.ps1'
+foreach ($requiredFile in @('factor-easypro-host.exe', 'install-host-service.ps1', 'uninstall-host-service.ps1')) {
+    if (-not (Test-Path -LiteralPath (Join-Path $stageDirectory $requiredFile) -PathType Leaf)) {
+        throw "Windows runtime stage is incomplete; missing $requiredFile."
+    }
+}
 $databaseName = "factor_host_ci_$([Guid]::NewGuid().ToString('N').Substring(0, 12))"
 $serviceInstalled = $false
 $databaseCreated = $false
