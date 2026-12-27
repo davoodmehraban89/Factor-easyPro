@@ -166,6 +166,15 @@ async fn mixed_credit_sale_reconciles_tax_cogs_journal_and_customer_ledger(pool:
     assert!(sqlx::query(
         "UPDATE party_ledger_entries SET debit_rial=0 WHERE company_id=$1 AND source_type='sales_invoice' AND source_id=$2"
     ).bind(f.invoice.company).bind(f.invoice.id).execute(&pool).await.is_err());
+    assert!(sqlx::query(
+        "UPDATE sales_invoice_account_snapshots SET account_id=$3 WHERE company_id=$1 AND invoice_id=$2 AND role='receivable'"
+    ).bind(f.invoice.company).bind(f.invoice.id).bind(Uuid::new_v4()).execute(&pool).await.is_err());
+    assert!(sqlx::query(
+        "UPDATE sales_invoice_sequences SET next_number=1 WHERE company_id=$1"
+    ).bind(f.invoice.company).execute(&pool).await.is_err());
+    assert!(sqlx::query(
+        "UPDATE contacts SET role='supplier' WHERE company_id=$1 AND id=$2"
+    ).bind(f.invoice.company).bind(f.customer).execute(&pool).await.is_err());
 }
 
 #[sqlx::test(migrations="./migrations")]
@@ -249,4 +258,62 @@ async fn late_customer_ledger_failure_rolls_back_stock_journal_invoice_and_seque
         "SELECT next_number FROM company_document_sequences WHERE company_id=$1"
     ).bind(f.invoice.company).fetch_one(&pool).await.unwrap();
     assert_eq!(journal_number,1);
+}
+
+
+#[sqlx::test(migrations="./migrations")]
+async fn concurrent_same_sale_retries_create_one_invoice_journal_and_stock_issue(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    let codes=tax_codes();
+    let (a,b)=tokio::join!(
+        post_sales_invoice_with_tax_policy(&pool,&f.invoice,&codes),
+        post_sales_invoice_with_tax_policy(&pool,&f.invoice,&codes)
+    );
+    let posted=a.unwrap();
+    assert_eq!(posted,b.unwrap());
+
+    for (table,expected) in [
+        ("sales_invoices",1_i64),
+        ("sales_invoice_lines",2),
+        ("sales_invoice_commands",1),
+        ("sales_invoice_sequences",1),
+        ("journal_entries",1),
+        ("journal_lines",6),
+        ("party_ledger_entries",1),
+    ] {
+        let count:i64=sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE company_id=$1"))
+            .bind(f.invoice.company).fetch_one(&pool).await.unwrap();
+        assert_eq!(count,expected,"{table}");
+    }
+    let stock_movements:i64=sqlx::query_scalar(
+        "SELECT count(*) FROM stock_movements WHERE company_id=$1 AND reference_type='sales_invoice'"
+    ).bind(f.invoice.company).fetch_one(&pool).await.unwrap();
+    assert_eq!(stock_movements,1);
+    let balance:(i64,i64)=sqlx::query_as(
+        "SELECT quantity_milli,value_rial FROM inventory_balances
+         WHERE company_id=$1 AND warehouse_id=$2 AND product_id=$3"
+    ).bind(f.invoice.company).bind(f.invoice.warehouse).bind(f.goods)
+     .fetch_one(&pool).await.unwrap();
+    assert_eq!(balance,(3_000,36_000));
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn goods_and_service_revenue_may_share_one_control_account(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    let goods_revenue:Uuid=sqlx::query_scalar(
+        "SELECT account_id FROM sales_account_mappings WHERE company_id=$1 AND role='goods_revenue'"
+    ).bind(f.invoice.company).fetch_one(&pool).await.unwrap();
+    sqlx::query(
+        "UPDATE sales_account_mappings SET account_id=$3
+         WHERE company_id=$1 AND role='service_revenue'"
+    ).bind(f.invoice.company).bind(f.invoice.id).bind(goods_revenue)
+     .execute(&pool).await.unwrap();
+
+    let posted=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await.unwrap();
+    let revenue_credit:i64=sqlx::query_scalar(
+        "SELECT sum(credit_rial)::bigint FROM journal_lines
+         WHERE company_id=$1 AND journal_entry_id=$2 AND account_id=$3"
+    ).bind(f.invoice.company).bind(posted.journal_id).bind(goods_revenue)
+     .fetch_one(&pool).await.unwrap();
+    assert_eq!(revenue_credit,117_000);
 }
