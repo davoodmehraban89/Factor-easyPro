@@ -11,14 +11,14 @@ fn initialize_logging() {
         .init();
 }
 
-async fn run_host<F>(shutdown: F) -> Result<(), Box<dyn Error>>
+async fn run_host<F>(shutdown: F) -> Result<(), Box<dyn Error + Send + Sync>>
 where
     F: Future<Output = ()> + Send + 'static,
 {
     run_host_with_ready(shutdown, || {}).await
 }
 
-async fn run_host_with_ready<F, R>(shutdown: F, on_ready: R) -> Result<(), Box<dyn Error>>
+async fn run_host_with_ready<F, R>(shutdown: F, on_ready: R) -> Result<(), Box<dyn Error + Send + Sync>>
 where
     F: Future<Output = ()> + Send + 'static,
     R: FnOnce() + Send + 'static,
@@ -57,7 +57,7 @@ where
 
 #[cfg(not(windows))]
 #[tokio::main]
-async fn main() -> Result<(), Box<dyn Error>> {
+async fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     initialize_logging();
     run_host(async {
         let _ = tokio::signal::ctrl_c().await;
@@ -67,7 +67,7 @@ async fn main() -> Result<(), Box<dyn Error>> {
 }
 
 #[cfg(windows)]
-fn main() -> Result<(), Box<dyn Error>> {
+fn main() -> Result<(), Box<dyn Error + Send + Sync>> {
     if env::args().any(|arg| arg == "--console") {
         initialize_logging();
         let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()?;
@@ -95,7 +95,7 @@ fn service_main(_arguments: Vec<std::ffi::OsString>) {
 }
 
 #[cfg(windows)]
-fn run_windows_service() -> Result<(), Box<dyn Error>> {
+fn run_windows_service() -> Result<(), Box<dyn Error + Send + Sync>> {
     use windows_service::{
         service::{
             ServiceControl, ServiceControlAccept, ServiceExitCode, ServiceState, ServiceStatus,
