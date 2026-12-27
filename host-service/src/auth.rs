@@ -57,7 +57,7 @@ pub struct ActorContext {
 }
 
 pub fn hash_password(password: &str) -> Result<String, AuthError> {
-    let length = password.as_bytes().len();
+    let length = password.len();
     if !(MIN_PASSWORD_BYTES..=MAX_PASSWORD_BYTES).contains(&length) {
         return Err(AuthError::WeakPassword);
     }
@@ -153,7 +153,7 @@ pub async fn authenticate(
         }
     };
 
-    if password.as_bytes().len() > MAX_PASSWORD_BYTES {
+    if password.len() > MAX_PASSWORD_BYTES {
         let _ = hash_password("dummy authentication workload")?;
         return Err(AuthError::InvalidCredentials);
     }
