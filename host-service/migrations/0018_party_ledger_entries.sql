@@ -27,6 +27,143 @@ CREATE TABLE party_ledger_entries (
 CREATE INDEX party_ledger_contact_date_idx
     ON party_ledger_entries(company_id,contact_id,party_role,business_date,created_at);
 
+-- Snapshot the two control-account destinations used by the legacy
+-- single-line purchase command. Historical snapshots are inferred only after
+-- proving that the sealed source journal has exactly the expected two lines.
+CREATE TABLE purchase_receipt_account_snapshots (
+    company_id UUID NOT NULL,
+    receipt_id UUID NOT NULL,
+    role TEXT NOT NULL CHECK (role IN ('inventory','payable')),
+    account_id UUID NOT NULL,
+    PRIMARY KEY (company_id,receipt_id,role),
+    UNIQUE (company_id,receipt_id,account_id),
+    FOREIGN KEY (company_id,receipt_id) REFERENCES purchase_receipts(company_id,id) ON DELETE RESTRICT,
+    FOREIGN KEY (company_id,account_id) REFERENCES accounts(company_id,id) ON DELETE RESTRICT
+);
+
+DO $$
+BEGIN
+    IF EXISTS (
+        SELECT 1
+        FROM purchase_receipts r
+        WHERE NOT EXISTS (
+            SELECT 1 FROM journal_entries j
+            WHERE j.company_id=r.company_id AND j.id=r.journal_entry_id
+              AND j.sealed AND j.business_date=r.business_date
+        )
+        OR (SELECT count(*) FROM journal_lines l
+            WHERE l.company_id=r.company_id AND l.journal_entry_id=r.journal_entry_id)<>2
+        OR (SELECT count(*) FROM journal_lines l
+            WHERE l.company_id=r.company_id AND l.journal_entry_id=r.journal_entry_id
+              AND l.debit_rial=r.cost_rial AND l.credit_rial=0)<>1
+        OR (SELECT count(*) FROM journal_lines l
+            WHERE l.company_id=r.company_id AND l.journal_entry_id=r.journal_entry_id
+              AND l.debit_rial=0 AND l.credit_rial=r.cost_rial)<>1
+    ) THEN
+        RAISE EXCEPTION 'Existing purchase receipt journal cannot be safely mapped to inventory and payable roles';
+    END IF;
+END;
+$$ LANGUAGE plpgsql;
+
+INSERT INTO purchase_receipt_account_snapshots(company_id,receipt_id,role,account_id)
+SELECT r.company_id,r.id,'inventory',l.account_id
+FROM purchase_receipts r
+JOIN journal_lines l
+  ON l.company_id=r.company_id AND l.journal_entry_id=r.journal_entry_id
+ AND l.debit_rial=r.cost_rial AND l.credit_rial=0;
+
+INSERT INTO purchase_receipt_account_snapshots(company_id,receipt_id,role,account_id)
+SELECT r.company_id,r.id,'payable',l.account_id
+FROM purchase_receipts r
+JOIN journal_lines l
+  ON l.company_id=r.company_id AND l.journal_entry_id=r.journal_entry_id
+ AND l.debit_rial=0 AND l.credit_rial=r.cost_rial;
+
+CREATE FUNCTION guard_purchase_receipt_account_snapshot() RETURNS trigger AS $$
+BEGIN
+    PERFORM 1 FROM purchase_receipts
+    WHERE company_id=NEW.company_id AND id=NEW.receipt_id
+    FOR UPDATE;
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Purchase receipt account snapshot has no source receipt' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$$ LANGUAGE plpgsql;
+
+CREATE TRIGGER purchase_receipt_account_snapshot_guard
+BEFORE INSERT ON purchase_receipt_account_snapshots
+FOR EACH ROW EXECUTE FUNCTION guard_purchase_receipt_account_snapshot();
+CREATE TRIGGER purchase_receipt_account_snapshots_immutable
+BEFORE UPDATE OR DELETE ON purchase_receipt_account_snapshots
+FOR EACH ROW EXECUTE FUNCTION prevent_posted_financial_mutation();
+CREATE TRIGGER purchase_receipt_account_snapshots_no_truncate
+BEFORE TRUNCATE ON purchase_receipt_account_snapshots
+FOR EACH STATEMENT EXECUTE FUNCTION prevent_posted_financial_mutation();
+
+CREATE FUNCTION reconcile_purchase_receipt_sources(c UUID, receipt_uuid UUID) RETURNS void AS $$
+DECLARE
+    r purchase_receipts%ROWTYPE;
+    inventory_account UUID;
+    payable_account UUID;
+    journal_date DATE;
+    journal_sealed BOOLEAN;
+    line_count BIGINT;
+BEGIN
+    SELECT * INTO STRICT r
+    FROM purchase_receipts
+    WHERE company_id=c AND id=receipt_uuid;
+
+    SELECT account_id INTO inventory_account
+    FROM purchase_receipt_account_snapshots
+    WHERE company_id=c AND receipt_id=receipt_uuid AND role='inventory';
+    IF NOT FOUND THEN
+        RAISE EXCEPTION 'Purchase receipt inventory account snapshot is missing' USING ERRCODE='23514';
+    END IF;
+
+    SELECT account_id INTO payable_account
+    FROM purchase_receipt_account_snapshots
+    WHERE company_id=c AND receipt_id=receipt_uuid AND role='payable';
+    IF NOT FOUND OR inventory_account=payable_account THEN
+        RAISE EXCEPTION 'Purchase receipt payable account snapshot is missing or duplicates inventory' USING ERRCODE='23514';
+    END IF;
+
+    SELECT business_date,sealed INTO journal_date,journal_sealed
+    FROM journal_entries
+    WHERE company_id=c AND id=r.journal_entry_id
+    FOR SHARE;
+    IF NOT FOUND OR journal_sealed IS DISTINCT FROM TRUE OR journal_date IS DISTINCT FROM r.business_date THEN
+        RAISE EXCEPTION 'Purchase receipt journal is missing, unsealed or has a different date' USING ERRCODE='23514';
+    END IF;
+
+    SELECT count(*) INTO line_count
+    FROM journal_lines
+    WHERE company_id=c AND journal_entry_id=r.journal_entry_id;
+    IF line_count<>2
+       OR NOT EXISTS (
+            SELECT 1 FROM journal_lines
+            WHERE company_id=c AND journal_entry_id=r.journal_entry_id
+              AND account_id=inventory_account AND debit_rial=r.cost_rial AND credit_rial=0
+       )
+       OR NOT EXISTS (
+            SELECT 1 FROM journal_lines
+            WHERE company_id=c AND journal_entry_id=r.journal_entry_id
+              AND account_id=payable_account AND debit_rial=0 AND credit_rial=r.cost_rial
+       ) THEN
+        RAISE EXCEPTION 'Purchase receipt journal roles do not reconcile to inventory and supplier payable' USING ERRCODE='23514';
+    END IF;
+END;
+$$ LANGUAGE plpgsql;
+
+DO $$
+DECLARE receipt_row RECORD;
+BEGIN
+    FOR receipt_row IN SELECT company_id,id FROM purchase_receipts LOOP
+        PERFORM reconcile_purchase_receipt_sources(receipt_row.company_id,receipt_row.id);
+    END LOOP;
+END;
+$$ LANGUAGE plpgsql;
+
 CREATE FUNCTION guard_party_ledger_entry() RETURNS trigger AS $$
 DECLARE
     contact_role TEXT;
@@ -196,6 +333,7 @@ BEGIN
        OR e.debit_rial<>0 OR e.credit_rial IS DISTINCT FROM NEW.cost_rial THEN
         RAISE EXCEPTION 'Supplier subledger does not reconcile to purchase receipt' USING ERRCODE='23514';
     END IF;
+    PERFORM reconcile_purchase_receipt_sources(NEW.company_id,NEW.id);
     RETURN NULL;
 END;
 $$ LANGUAGE plpgsql;
