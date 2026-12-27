@@ -14,7 +14,8 @@ use sqlx::{postgres::PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
 use uuid::Uuid;
 
-const MIN_PASSWORD_BYTES: usize = 12;
+const MIN_PASSWORD_CHARS: usize = 15;
+const MAX_PASSWORD_CHARS: usize = 128;
 const MAX_PASSWORD_BYTES: usize = 1024;
 const LOCK_AFTER_FAILURES: i32 = 5;
 
@@ -28,7 +29,7 @@ pub enum AuthError {
     Forbidden,
     #[error("username must be 3-64 ASCII letters, digits, dot, underscore or hyphen")]
     InvalidUsername,
-    #[error("password must be between 12 and 1024 UTF-8 bytes")]
+    #[error("password must be between 15 and 128 Unicode characters and at most 1024 UTF-8 bytes")]
     WeakPassword,
     #[error("the last active company owner cannot be removed or demoted")]
     LastActiveOwner,
@@ -63,8 +64,10 @@ impl ActorContext {
 }
 
 pub fn hash_password(password: &str) -> Result<String, AuthError> {
-    let length = password.len();
-    if !(MIN_PASSWORD_BYTES..=MAX_PASSWORD_BYTES).contains(&length) {
+    let character_count = password.chars().count();
+    if !(MIN_PASSWORD_CHARS..=MAX_PASSWORD_CHARS).contains(&character_count)
+        || password.len() > MAX_PASSWORD_BYTES
+    {
         return Err(AuthError::WeakPassword);
     }
 
@@ -159,7 +162,7 @@ pub async fn authenticate(
         }
     };
 
-    if password.len() > MAX_PASSWORD_BYTES {
+    if password.chars().count() > MAX_PASSWORD_CHARS || password.len() > MAX_PASSWORD_BYTES {
         let _ = hash_password("dummy authentication workload")?;
         return Err(AuthError::InvalidCredentials);
     }
@@ -694,6 +697,10 @@ mod tests {
         assert!(verify_password(&encoded, "correct horse battery staple"));
         assert!(!verify_password(&encoded, "incorrect password"));
         assert!(matches!(hash_password("short"), Err(AuthError::WeakPassword)));
+        assert!(matches!(
+            hash_password(&"x".repeat(MAX_PASSWORD_CHARS + 1)),
+            Err(AuthError::WeakPassword)
+        ));
         assert!(matches!(
             hash_password(&"x".repeat(MAX_PASSWORD_BYTES + 1)),
             Err(AuthError::WeakPassword)
