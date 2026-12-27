@@ -6,47 +6,47 @@
 
 **Files:** create migration `0018_party_ledger_entries.sql`; modify `purchase_invoice.rs`; extend `purchase_invoice_transactions.rs`.
 
-- [ ] Add company-scoped append-only party ledger entries with normalized customer/supplier balances.
-- [ ] Backfill existing purchase receipts and invoices before installing insert guards; fail on ambiguous source/journal reuse.
-- [ ] Enforce contact role, active state, journal scope/date and source invoice identity.
-- [ ] Add deferred purchase verification: exactly one supplier credit equal to purchase total.
-- [ ] Write supplier credit inside both the legacy single-line purchase and multi-line invoice transactions.
-- [ ] Add exact amount, replay, immutability and rollback tests.
+- [x] Add company-scoped append-only party ledger entries with normalized customer/supplier balances.
+- [x] Backfill existing purchase receipts and invoices before installing insert guards; fail on ambiguous source/journal reuse.
+- [x] Enforce contact role, active state, journal scope/date and source invoice identity.
+- [x] Add deferred purchase verification: exactly one supplier credit equal to purchase total.
+- [x] Write supplier credit inside both the legacy single-line purchase and multi-line invoice transactions.
+- [x] Add exact amount, replay, immutability and rollback tests.
 
 ## Task 2 — Sales relational schema and source reconciliation
 
 **Files:** create migration `0019_sales_invoices.sql`.
 
-- [ ] Add sales account mappings and immutable posting-time account snapshots.
-- [ ] Add sales invoice, lines, command/idempotency and sequence tables.
-- [ ] Add immutable per-line effective-dated tax snapshots.
-- [ ] Add invoice/line/command immutability and source-stock guards.
-- [ ] Add deferred sales verifier for tax group rounding, account-role journal reconciliation, stock line reconciliation and customer party ledger.
-- [ ] Add fault-injection tests for wrong account destination, wrong stock cost/quantity and missing party event.
+- [x] Add sales account mappings and immutable posting-time account snapshots.
+- [x] Add sales invoice, lines, command/idempotency and sequence tables.
+- [x] Add immutable per-line effective-dated tax snapshots.
+- [x] Add invoice/line/command immutability and source-stock guards.
+- [x] Add deferred sales verifier for tax group rounding, account-role journal reconciliation, stock line reconciliation and customer party ledger.
+- [x] Add fault-injection tests for wrong account destination, wrong stock cost/quantity and missing party event.
 
 ## Task 3 — Atomic sales posting domain command
 
 **Files:** create `src/sales_invoice.rs`; modify `src/lib.rs`.
 
-- [ ] Resolve one company-scoped tax rule per line by invoice business date.
-- [ ] Hash all commercial fields and ordered tax codes for idempotent replay.
-- [ ] Validate customer, warehouse, products and sales account mappings.
-- [ ] Issue tracked stock in deterministic product order and snapshot weighted-average COGS per line.
-- [ ] Post receivable, goods/service revenue, output VAT, COGS and inventory journal lines.
-- [ ] Persist sales invoice lines, tax snapshots, party ledger debit, command and sequence in the same transaction.
-- [ ] Ensure every late failure rolls back every write.
+- [x] Resolve one company-scoped tax rule per line by invoice business date.
+- [x] Hash all commercial fields and ordered tax codes for idempotent replay.
+- [x] Validate customer, warehouse, products and sales account mappings.
+- [x] Issue tracked stock in deterministic product order and snapshot weighted-average COGS per line.
+- [x] Post receivable, goods/service revenue, output VAT, COGS and inventory journal lines.
+- [x] Persist sales invoice lines, tax snapshots, party ledger debit, command and sequence in the same transaction.
+- [x] Ensure every late failure rolls back every write.
 
 ## Task 4 — End-to-end evidence and documentation
 
 **Files:** create `tests/sales_invoice_transactions.rs`; modify `host-tax-quality.yml` to run on this branch; update parity map and plan.
 
-- [ ] Test mixed goods/services and tax, exact journal and party balances.
-- [ ] Test same-key concurrent retries, changed-payload conflict and cross-company rejection.
-- [ ] Test insufficient stock and injected late-write failure rollback.
-- [ ] Test sealed source immutability and database reconciliation.
-- [ ] Run full Host suite, backup/restore and Clippy on PostgreSQL 16 and 18.
-- [ ] Record exact SHA/run evidence and remaining limits.
+- [x] Test mixed goods/services and tax, exact journal and party balances.
+- [x] Test same-key concurrent retries, changed-payload conflict and cross-company rejection.
+- [x] Test insufficient stock and injected late-write failure rollback.
+- [x] Test sealed source immutability and database reconciliation.
+- [ ] Run full Host suite, backup/restore and Clippy on PostgreSQL 16 and 18 for the latest fault-injection-test SHA.
+- [ ] Record exact SHA/run evidence and remaining limits after the latest CI run completes.
 
-## Stop conditions
+**Current verification:** earlier SHA `5a8f723290bdfd3a185260992b6ed3027aea5e82` passed the focused PostgreSQL 16/18, backup/restore and Clippy workflow. Additional fault-injection tests have since been added; the latest run must pass before this task is closed.\n\n## Stop conditions
 
 Do not expose an API route or Client workflow until user identity, company membership, role-based authorization, audit actor attribution, safe secret storage and API threat model are implemented and reviewed. No settlement/return/refund behavior is implied by this plan.
