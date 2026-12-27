@@ -14,6 +14,7 @@ $serviceInstalled = $false
 $databaseCreated = $false
 $postgresWasRunning = $false
 $postgresServiceName = $null
+$postgresOriginalStartType = $null
 $postgresPassword = 'root'
 $apiToken = "factor-host-ci-$([Guid]::NewGuid().ToString('N'))-synthetic-only"
 $serviceRegistryPath = "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName"
@@ -40,7 +41,17 @@ try {
     }
     $postgresServiceName = $postgresService.Name
     $postgresWasRunning = $postgresService.Status -eq 'Running'
+    $postgresStartMode = (Get-CimInstance Win32_Service -Filter "Name='$postgresServiceName'").StartMode
+    $postgresOriginalStartType = switch ($postgresStartMode) {
+        'Disabled' { 'Disabled' }
+        'Auto' { 'Automatic' }
+        default { 'Manual' }
+    }
     if (-not $postgresWasRunning) {
+        # GitHub's Windows image ships PostgreSQL installed but disabled.
+        if ($postgresStartMode -eq 'Disabled') {
+            Set-Service -Name $postgresServiceName -StartupType Manual
+        }
         Start-Service -Name $postgresServiceName
     }
     (Get-Service -Name $postgresServiceName).WaitForStatus('Running', [TimeSpan]::FromSeconds(60))
@@ -154,6 +165,9 @@ finally {
     }
     if ($postgresServiceName -and -not $postgresWasRunning) {
         Stop-Service -Name $postgresServiceName -Force -ErrorAction SilentlyContinue
+        if ($postgresOriginalStartType) {
+            Set-Service -Name $postgresServiceName -StartupType $postgresOriginalStartType -ErrorAction SilentlyContinue
+        }
     }
     Remove-Item Env:PGPASSWORD -ErrorAction SilentlyContinue
     Remove-Item -LiteralPath $InstallDirectory -Recurse -Force -ErrorAction SilentlyContinue
