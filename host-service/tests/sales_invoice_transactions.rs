@@ -11,7 +11,6 @@ use uuid::Uuid;
 struct Fixture {
     invoice: SalesInvoice,
     goods: Uuid,
-    service: Uuid,
     customer: Uuid,
 }
 
@@ -90,7 +89,6 @@ async fn fixture(pool:&PgPool, opening_quantity:i64)->Fixture {
             discount_rial:13_000,
         },
         goods,
-        service,
         customer,
     }
 }
