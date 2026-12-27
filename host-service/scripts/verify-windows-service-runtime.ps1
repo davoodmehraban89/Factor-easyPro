@@ -67,7 +67,7 @@ try {
     $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
     if (-not $service) { throw 'Host service was not registered with SCM.' }
     if ($service.StartMode -ne 'Manual') { throw "Expected Manual start mode, got $($service.StartMode)." }
-    if ($service.StartName -ne 'NT AUTHORITY\\LocalService') { throw "Unexpected service identity: $($service.StartName)." }
+    if ($service.StartName -ne 'NT AUTHORITY\LocalService') { throw "Unexpected service identity: $($service.StartName)." }
     if (-not (Test-Path -LiteralPath (Join-Path $InstallDirectory 'factor-easypro-host.exe'))) {
         throw 'Installed Host executable is missing.'
     }
