@@ -17,7 +17,7 @@ use uuid::Uuid;
 const MIN_PASSWORD_BYTES: usize = 12;
 const MAX_PASSWORD_BYTES: usize = 1024;
 const SESSION_MINUTES: i64 = 15;
-const LOCK_AFTER_FAILURES: i16 = 5;
+const LOCK_AFTER_FAILURES: i32 = 5;
 
 #[derive(Debug, Error)]
 pub enum AuthError {
@@ -204,8 +204,8 @@ pub async fn authenticate(
                           THEN 1 ELSE LEAST(failed_login_count + 1,$2) END,
                      locked_until =
                      CASE WHEN
-                         CASE WHEN locked_until IS NOT NULL AND locked_until <= now()
-                              THEN 1 ELSE failed_login_count + 1 END >= $2
+                         (CASE WHEN locked_until IS NOT NULL AND locked_until <= now()
+                               THEN 1 ELSE failed_login_count + 1 END) >= $2
                          THEN now() + interval '15 minutes' ELSE NULL END,
                      updated_at=now()
                  WHERE id=$1",
