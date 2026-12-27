@@ -50,12 +50,12 @@ async fn purchase_posts_once_even_with_concurrent_retries(pool: PgPool) {
     let (contact,role,source,ledger_credit):(Uuid,String,String,i64)=sqlx::query_as(
         "SELECT contact_id,party_role,source_type,credit_rial
          FROM party_ledger_entries WHERE company_id=$1 AND journal_entry_id=$2"
-    ).bind(p.company).bind(id).fetch_one(pool.as_ref()).await.unwrap();
+    ).bind(p.company).bind(id).fetch_one(&pool).await.unwrap();
     assert_eq!((contact,role,source,ledger_credit),(p.supplier,"supplier".into(),"purchase_receipt".into(),p.cost_rial));
     let balance:i64=sqlx::query_scalar(
         "SELECT balance_rial::bigint FROM party_ledger_balances
          WHERE company_id=$1 AND contact_id=$2 AND party_role='supplier'"
-    ).bind(p.company).bind(p.supplier).fetch_one(pool.as_ref()).await.unwrap();
+    ).bind(p.company).bind(p.supplier).fetch_one(&pool).await.unwrap();
     assert_eq!(balance,p.cost_rial);
     let mut altered = p.clone(); altered.cost_rial += 1;
     assert!(matches!(post_purchase(&pool,&altered).await,Err(PurchaseError::Conflict)));
