@@ -62,6 +62,62 @@ pub fn calculate_invoice(lines: &[InvoiceLineInput], discount: i64, vat_bps: i32
     Ok(InvoiceAmounts { lines: results, subtotal_rial: subtotal, net_rial: net, vat_rial: vat, total_rial: total })
 }
 
+
+/// Per-line tax allocation calculated from already resolved, trusted rate snapshots.
+/// Rule selection and persistence are deliberately outside this pure arithmetic API.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct TaxedInvoiceAmounts {
+    pub amounts: InvoiceAmounts,
+    pub line_tax_rial: Vec<i64>,
+}
+
+/// Allocate VAT by rate group after document discounts. Round each group's
+/// exact tax once, half-up, then distribute residual whole rials by descending
+/// fractional remainder and original line position. All calculations are integer.
+/// This is an arithmetic policy, not a statutory tax rule selection API.
+pub fn calculate_invoice_by_tax_rates(
+    lines: &[InvoiceLineInput],
+    discount: i64,
+    rates_bps: &[i32],
+) -> Result<TaxedInvoiceAmounts, DomainError> {
+    if lines.len() != rates_bps.len() || rates_bps.iter().any(|r| !(0..=10_000).contains(r)) {
+        return Err(DomainError::InvalidAmount);
+    }
+    let mut amounts = calculate_invoice(lines, discount, 0)?;
+    let mut groups = std::collections::BTreeMap::<i32, Vec<usize>>::new();
+    for (index, rate) in rates_bps.iter().copied().enumerate() {
+        groups.entry(rate).or_default().push(index);
+    }
+    let mut line_tax_rial = vec![0; lines.len()];
+    let mut total_tax = 0;
+    for (rate, indices) in groups {
+        let mut exact_total = 0_i128;
+        let mut allocated = 0_i64;
+        let mut remainders = Vec::with_capacity(indices.len());
+        for index in indices {
+            let exact = i128::from(amounts.lines[index].net_rial) * i128::from(rate);
+            exact_total += exact;
+            let floor = i64::try_from(exact / 10_000).map_err(|_| DomainError::AmountOverflow)?;
+            line_tax_rial[index] = floor;
+            allocated = add_amount(allocated, floor)?;
+            remainders.push((exact % 10_000, index));
+        }
+        let group_tax = rounded_ratio(exact_total, 10_000)?;
+        let remainder = usize::try_from(group_tax - allocated).map_err(|_| DomainError::AmountOverflow)?;
+        if remainder > remainders.len() {
+            return Err(DomainError::AmountOverflow);
+        }
+        remainders.sort_by(|(left, li), (right, ri)| right.cmp(left).then_with(|| li.cmp(ri)));
+        for (_, index) in remainders.into_iter().take(remainder) {
+            line_tax_rial[index] = add_amount(line_tax_rial[index], 1)?;
+        }
+        total_tax = add_amount(total_tax, group_tax)?;
+    }
+    amounts.vat_rial = total_tax;
+    amounts.total_rial = add_amount(amounts.net_rial, total_tax)?;
+    Ok(TaxedInvoiceAmounts { amounts, line_tax_rial })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -85,5 +141,45 @@ mod tests {
         assert!(calculate_invoice(std::slice::from_ref(&line),101,0).is_err());
         assert!(calculate_invoice(std::slice::from_ref(&line),0,10001).is_err());
         assert!(calculate_invoice(&[InvoiceLineInput{quantity_milli:2000,unit_price_rial:MAX_SAFE_INTEGER,discount_rial:0}],0,0).is_err());
+    }
+
+    fn priced(price: i64) -> InvoiceLineInput {
+        InvoiceLineInput { quantity_milli: 1000, unit_price_rial: price, discount_rial: 0 }
+    }
+
+    #[test]
+    fn mixed_taxable_and_exempt_lines_allocate_discount_before_tax() {
+        let out = calculate_invoice_by_tax_rates(&[priced(100_000), priced(30_000)], 13_000, &[1000, 0]).unwrap();
+        assert_eq!(out.amounts.lines.iter().map(|l| l.net_rial).collect::<Vec<_>>(), vec![90_000, 27_000]);
+        assert_eq!(out.line_tax_rial, vec![9_000, 0]);
+        assert_eq!(out.amounts.vat_rial, 9_000);
+        assert_eq!(out.amounts.total_rial, 126_000);
+    }
+
+    #[test]
+    fn tax_rounds_once_per_rate_group_and_allocates_ties_by_line_position() {
+        let out = calculate_invoice_by_tax_rates(&[priced(5), priced(5), priced(5), priced(5)], 0, &[1000, 1000, 2000, 0]).unwrap();
+        assert_eq!(out.line_tax_rial, vec![1, 0, 1, 0]);
+        assert_eq!(out.amounts.vat_rial, 2);
+        assert_eq!(out.amounts.total_rial, 22);
+    }
+
+    #[test]
+    fn rate_vector_requires_one_valid_rate_for_every_line() {
+        assert!(calculate_invoice_by_tax_rates(&[priced(100)], 0, &[]).is_err());
+        assert!(calculate_invoice_by_tax_rates(&[priced(100)], 0, &[1000, 0]).is_err());
+        assert!(calculate_invoice_by_tax_rates(&[priced(100)], 0, &[-1]).is_err());
+        assert!(calculate_invoice_by_tax_rates(&[priced(100)], 0, &[10001]).is_err());
+        assert!(calculate_invoice_by_tax_rates(&[priced(MAX_SAFE_INTEGER)], 0, &[10000]).is_err());
+        let out = calculate_invoice_by_tax_rates(&[priced(100)], 0, &[0]).unwrap();
+        assert_eq!(out.line_tax_rial, vec![0]);
+        assert_eq!(out.amounts.total_rial, 100);
+    }
+
+    #[test]
+    fn fully_discounted_and_zero_rate_lines_never_create_tax() {
+        let out = calculate_invoice_by_tax_rates(&[priced(10), priced(20)], 30, &[1000, 0]).unwrap();
+        assert_eq!(out.line_tax_rial, vec![0, 0]);
+        assert_eq!(out.amounts.total_rial, 0);
     }
 }
