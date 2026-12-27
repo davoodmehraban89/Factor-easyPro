@@ -58,9 +58,19 @@ try {
     Invoke-Psql -Database 'postgres' -Sql "CREATE DATABASE $databaseName"
     $databaseCreated = $true
 
+    # Set this before invoking the installer so finally can clean up a
+    # partially-created SCM registration if installation fails midway.
+    $serviceInstalled = $true
     & $installScript -InstallDirectory $InstallDirectory
     if ($LASTEXITCODE -ne 0) { throw 'Windows Host service registration failed.' }
-    $serviceInstalled = $true
+
+    $service = Get-CimInstance Win32_Service -Filter "Name='$serviceName'"
+    if (-not $service) { throw 'Host service was not registered with SCM.' }
+    if ($service.StartMode -ne 'Manual') { throw "Expected Manual start mode, got $($service.StartMode)." }
+    if ($service.StartName -ne 'NT AUTHORITY\\LocalService') { throw "Unexpected service identity: $($service.StartName)." }
+    if (-not (Test-Path -LiteralPath (Join-Path $InstallDirectory 'factor-easypro-host.exe'))) {
+        throw 'Installed Host executable is missing.'
+    }
 
     $databaseUrl = "postgres://postgres:$postgresPassword@127.0.0.1:5432/$databaseName"
     $serviceEnvironment = @(
@@ -102,7 +112,12 @@ try {
     $live = Invoke-RestMethod -Uri $liveUri -Method Get -TimeoutSec 3
     if ($live.status -ne 'live') { throw 'Windows Host liveness endpoint did not return live.' }
 
-    Write-Host "Windows Host runtime verified: service Running, PostgreSQL migrations applied, /health/ready=ready, /health/live=live."
+    $migrationCount = & $script:psql -X -t -A -v ON_ERROR_STOP=1 -h 127.0.0.1 -U postgres -d $databaseName -c 'SELECT COUNT(*) FROM _sqlx_migrations'
+    if ($LASTEXITCODE -ne 0 -or [int]("$migrationCount".Trim()) -lt 1) {
+        throw 'Host service did not apply its SQLx migrations to the test database.'
+    }
+
+    Write-Host "Windows Host runtime verified: service Running, $migrationCount SQLx migrations applied, /health/ready=ready, /health/live=live."
 
     Stop-Service -Name $serviceName
     (Get-Service -Name $serviceName).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
