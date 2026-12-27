@@ -284,6 +284,18 @@ BEGIN
            OR NEW.debit_rial<>0 OR NEW.credit_rial IS DISTINCT FROM source_total THEN
             RAISE EXCEPTION 'Supplier ledger entry does not match an unsealed purchase invoice' USING ERRCODE='23514';
         END IF;
+    ELSIF NEW.source_type='purchase_receipt' THEN
+        SELECT supplier_id,business_date,journal_entry_id,cost_rial
+        INTO source_party,source_date,source_journal,source_total
+        FROM purchase_receipts
+        WHERE company_id=NEW.company_id AND id=NEW.source_id
+        FOR UPDATE;
+        IF NOT FOUND OR NEW.party_role<>'supplier' OR NEW.contact_id IS DISTINCT FROM source_party
+           OR NEW.business_date IS DISTINCT FROM source_date
+           OR NEW.journal_entry_id IS DISTINCT FROM source_journal
+           OR NEW.debit_rial<>0 OR NEW.credit_rial IS DISTINCT FROM source_total THEN
+            RAISE EXCEPTION 'Supplier ledger entry does not match purchase receipt' USING ERRCODE='23514';
+        END IF;
     ELSE
         SELECT customer_id,business_date,journal_entry_id,total_rial,sealed
         INTO source_party,source_date,source_journal,source_total,source_sealed
