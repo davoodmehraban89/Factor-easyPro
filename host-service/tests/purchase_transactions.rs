@@ -36,7 +36,7 @@ async fn purchase_posts_once_even_with_concurrent_retries(pool: PgPool) {
     let (a,b) = tokio::join!(post_purchase(&pool,&p),post_purchase(&pool,&p));
     let id = a.unwrap();
     assert_eq!(id,b.unwrap());
-    for table in ["purchase_receipts","journal_entries","stock_movements","inventory_balances","idempotency_records"] {
+    for table in ["purchase_receipts","journal_entries","stock_movements","inventory_balances","idempotency_records","party_ledger_entries"] {
         assert_eq!(count(&pool,p.company,table).await,1, "{table}");
     }
     let balance: (i64,i64) = sqlx::query_as("SELECT quantity_milli,value_rial FROM inventory_balances WHERE company_id=$1")
@@ -47,6 +47,28 @@ async fn purchase_posts_once_even_with_concurrent_retries(pool: PgPool) {
     let credit: i64 = sqlx::query_scalar("SELECT credit_rial FROM journal_lines WHERE company_id=$1 AND journal_entry_id=$2 AND account_id=$3")
         .bind(p.company).bind(id).bind(p.payable_account).fetch_one(&pool).await.unwrap();
     assert_eq!((debit,credit),(100000,100000));
+    let snapshots:Vec<(String,Uuid)>=sqlx::query_as(
+        "SELECT role,account_id FROM purchase_receipt_account_snapshots
+         WHERE company_id=$1 AND receipt_id=$2 ORDER BY role"
+    ).bind(p.company).bind(p.id).fetch_all(&pool).await.unwrap();
+    assert_eq!(snapshots,vec![
+        ("inventory".into(),p.inventory_account),
+        ("payable".into(),p.payable_account),
+    ]);
+    assert!(sqlx::query(
+        "UPDATE purchase_receipt_account_snapshots SET account_id=$3
+         WHERE company_id=$1 AND receipt_id=$2 AND role='inventory'"
+    ).bind(p.company).bind(p.id).bind(p.payable_account).execute(&pool).await.is_err());
+    let (contact,role,source,ledger_credit):(Uuid,String,String,i64)=sqlx::query_as(
+        "SELECT contact_id,party_role,source_type,credit_rial
+         FROM party_ledger_entries WHERE company_id=$1 AND journal_entry_id=$2"
+    ).bind(p.company).bind(id).fetch_one(&pool).await.unwrap();
+    assert_eq!((contact,role,source,ledger_credit),(p.supplier,"supplier".into(),"purchase_receipt".into(),p.cost_rial));
+    let balance:i64=sqlx::query_scalar(
+        "SELECT balance_rial::bigint FROM party_ledger_balances
+         WHERE company_id=$1 AND contact_id=$2 AND party_role='supplier'"
+    ).bind(p.company).bind(p.supplier).fetch_one(&pool).await.unwrap();
+    assert_eq!(balance,p.cost_rial);
     let mut altered = p.clone(); altered.cost_rial += 1;
     assert!(matches!(post_purchase(&pool,&altered).await,Err(PurchaseError::Conflict)));
     sqlx::query("UPDATE fiscal_periods SET closed=true WHERE company_id=$1").bind(p.company).execute(&pool).await.unwrap();
@@ -59,7 +81,7 @@ async fn failure_at_final_receipt_insert_rolls_back_everything_and_retry_succeed
     sqlx::query("CREATE FUNCTION fail_purchase() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'synthetic receipt failure'; END; $$ LANGUAGE plpgsql").execute(&pool).await.unwrap();
     sqlx::query("CREATE TRIGGER fail_purchase_insert BEFORE INSERT ON purchase_receipts FOR EACH ROW EXECUTE FUNCTION fail_purchase()").execute(&pool).await.unwrap();
     assert!(post_purchase(&pool,&p).await.is_err());
-    for table in ["purchase_receipts","journal_entries","journal_lines","stock_movements","inventory_balances","idempotency_records"] {
+    for table in ["purchase_receipts","journal_entries","journal_lines","stock_movements","inventory_balances","idempotency_records","purchase_receipt_account_snapshots"] {
         assert_eq!(count(&pool,p.company,table).await,0, "{table}");
     }
     let next: i64 = sqlx::query_scalar("SELECT next_number FROM company_document_sequences WHERE company_id=$1").bind(p.company).fetch_one(&pool).await.unwrap();

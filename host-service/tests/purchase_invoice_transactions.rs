@@ -41,7 +41,7 @@ async fn late_line_failure_rolls_back_invoice_stock_journal_and_sequences(pool:P
     sqlx::query("CREATE FUNCTION fail_multi_line() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'synthetic failure'; END; $$ LANGUAGE plpgsql").execute(&pool).await.unwrap();
     sqlx::query("CREATE TRIGGER fail_multi_line BEFORE INSERT ON purchase_invoice_lines FOR EACH ROW EXECUTE FUNCTION fail_multi_line()").execute(&pool).await.unwrap();
     assert!(post_purchase_invoice(&pool,&p).await.is_err());
-    for table in ["purchase_invoices","purchase_invoice_lines","purchase_invoice_commands","purchase_invoice_sequences","journal_entries","journal_lines","stock_movements","inventory_balances"] {
+    for table in ["purchase_invoices","purchase_invoice_lines","purchase_invoice_commands","purchase_invoice_sequences","journal_entries","journal_lines","stock_movements","inventory_balances","party_ledger_entries"] {
         let n:i64=sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE company_id=$1")).bind(p.company).fetch_one(&pool).await.unwrap();assert_eq!(n,0,"{table}");
     }
     sqlx::query("DROP TRIGGER fail_multi_line ON purchase_invoice_lines").execute(&pool).await.unwrap();
@@ -327,4 +327,33 @@ async fn effective_dated_purchase_rejects_more_than_250_lines_before_rule_querie
         "SELECT count(*) FROM purchase_invoice_commands WHERE company_id=$1 AND id=$2"
     ).bind(p.company).bind(p.id).fetch_one(&pool).await.unwrap();
     assert_eq!(reservations, 0, "oversized commands must be rejected before reservation");
+}
+
+
+#[sqlx::test(migrations="./migrations")]
+async fn purchase_invoice_posts_exact_supplier_subledger_credit_and_immutable_balance(pool:PgPool){
+    let p=fixture(&pool).await;
+    let posted=post_purchase_invoice(&pool,&p).await.unwrap();
+
+    let (contact,role,journal,debit,credit):(Uuid,String,Uuid,i64,i64)=sqlx::query_as(
+        "SELECT contact_id,party_role,journal_entry_id,debit_rial,credit_rial
+         FROM party_ledger_entries
+         WHERE company_id=$1 AND source_type='purchase_invoice' AND source_id=$2"
+    ).bind(p.company).bind(p.id).fetch_one(&pool).await.unwrap();
+    assert_eq!(contact,p.supplier);
+    assert_eq!(role,"supplier");
+    assert_eq!(journal,posted.journal_id);
+    assert_eq!((debit,credit),(0,posted.total_rial));
+
+    let balance:i64=sqlx::query_scalar(
+        "SELECT balance_rial::bigint FROM party_ledger_balances
+         WHERE company_id=$1 AND contact_id=$2 AND party_role='supplier'"
+    ).bind(p.company).bind(p.supplier).fetch_one(&pool).await.unwrap();
+    assert_eq!(balance,posted.total_rial);
+
+    let mutation=sqlx::query(
+        "UPDATE party_ledger_entries SET credit_rial=credit_rial+1
+         WHERE company_id=$1 AND source_type='purchase_invoice' AND source_id=$2"
+    ).bind(p.company).bind(p.id).execute(&pool).await;
+    assert!(mutation.is_err(),"posted supplier ledger must be append-only");
 }

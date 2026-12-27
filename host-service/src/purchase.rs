@@ -83,6 +83,21 @@ pub async fn post_purchase(pool: &PgPool, p: &Purchase) -> Result<Uuid, Purchase
     sqlx::query("INSERT INTO purchase_receipts(company_id,id,supplier_id,warehouse_id,product_id,business_date,quantity_milli,cost_rial,journal_entry_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9)")
         .bind(p.company).bind(p.id).bind(p.supplier).bind(p.warehouse).bind(p.product).bind(p.date)
         .bind(p.quantity_milli).bind(p.cost_rial).bind(journal.journal_entry_id).execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO purchase_receipt_account_snapshots(company_id,receipt_id,role,account_id)
+         VALUES($1,$2,'inventory',$3),($1,$2,'payable',$4)"
+    )
+    .bind(p.company).bind(p.id).bind(p.inventory_account).bind(p.payable_account)
+    .execute(&mut *tx).await?;
+    sqlx::query(
+        "INSERT INTO party_ledger_entries(
+            company_id,id,contact_id,party_role,source_type,source_id,business_date,
+            journal_entry_id,debit_rial,credit_rial
+         ) VALUES($1,$2,$3,'supplier','purchase_receipt',$4,$5,$6,0,$7)"
+    )
+    .bind(p.company).bind(Uuid::new_v4()).bind(p.supplier).bind(p.id)
+    .bind(p.date).bind(journal.journal_entry_id).bind(p.cost_rial)
+    .execute(&mut *tx).await?;
     sqlx::query("UPDATE idempotency_records SET response_json=$3 WHERE company_id=$1 AND idempotency_key=$2")
         .bind(p.company).bind(&key).bind(serde_json::json!(journal.journal_entry_id)).execute(&mut *tx).await?;
     tx.commit().await?;

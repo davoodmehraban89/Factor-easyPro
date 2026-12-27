@@ -224,6 +224,10 @@ async fn post_purchase_invoice_internal(
             .bind(line_tax)
             .execute(&mut *tx).await?;
     }
+    sqlx::query("INSERT INTO party_ledger_entries(company_id,id,contact_id,party_role,source_type,source_id,business_date,journal_entry_id,debit_rial,credit_rial) VALUES ($1,$2,$3,'supplier','purchase_invoice',$4,$5,$6,0,$7)")
+        .bind(p.company).bind(Uuid::new_v4()).bind(p.supplier).bind(p.id).bind(p.date)
+        .bind(journal.journal_entry_id).bind(amounts.total_rial)
+        .execute(&mut *tx).await?;
     sqlx::query("UPDATE purchase_invoices SET sealed=true WHERE company_id=$1 AND id=$2").bind(p.company).bind(p.id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(PurchaseResult{journal_id:journal.journal_entry_id,number,total_rial:amounts.total_rial})
