@@ -6,7 +6,7 @@ CREATE TABLE party_ledger_entries (
     id UUID NOT NULL,
     contact_id UUID NOT NULL,
     party_role TEXT NOT NULL CHECK (party_role IN ('customer','supplier')),
-    source_type TEXT NOT NULL CHECK (source_type IN ('purchase_invoice','sales_invoice')),
+    source_type TEXT NOT NULL CHECK (source_type IN ('purchase_receipt','purchase_invoice','sales_invoice')),
     source_id UUID NOT NULL,
     business_date DATE NOT NULL,
     journal_entry_id UUID NOT NULL,
@@ -19,7 +19,7 @@ CREATE TABLE party_ledger_entries (
     FOREIGN KEY (company_id,contact_id) REFERENCES contacts(company_id,id) ON DELETE RESTRICT,
     FOREIGN KEY (company_id,journal_entry_id) REFERENCES journal_entries(company_id,id) ON DELETE RESTRICT,
     CHECK (
-        (source_type='purchase_invoice' AND party_role='supplier' AND debit_rial=0 AND credit_rial>0)
+        (source_type IN ('purchase_receipt','purchase_invoice') AND party_role='supplier' AND debit_rial=0 AND credit_rial>0)
         OR
         (source_type='sales_invoice' AND party_role='customer' AND debit_rial>0 AND credit_rial=0)
     )
@@ -71,6 +71,18 @@ BEGIN
            OR NEW.journal_entry_id IS DISTINCT FROM source_journal
            OR NEW.debit_rial<>0 OR NEW.credit_rial IS DISTINCT FROM source_total THEN
             RAISE EXCEPTION 'Supplier ledger entry does not match an unsealed purchase invoice' USING ERRCODE='23514';
+        END IF;
+    ELSIF NEW.source_type='purchase_receipt' THEN
+        SELECT supplier_id,business_date,journal_entry_id,cost_rial
+        INTO source_party,source_date,source_journal,source_total
+        FROM purchase_receipts
+        WHERE company_id=NEW.company_id AND id=NEW.source_id
+        FOR UPDATE;
+        IF NOT FOUND OR NEW.party_role<>'supplier' OR NEW.contact_id IS DISTINCT FROM source_party
+           OR NEW.business_date IS DISTINCT FROM source_date
+           OR NEW.journal_entry_id IS DISTINCT FROM source_journal
+           OR NEW.debit_rial<>0 OR NEW.credit_rial IS DISTINCT FROM source_total THEN
+            RAISE EXCEPTION 'Supplier ledger entry does not match purchase receipt' USING ERRCODE='23514';
         END IF;
     ELSE
         RAISE EXCEPTION 'Sales party ledger source is not installed yet' USING ERRCODE='23514';
@@ -140,3 +152,35 @@ CREATE CONSTRAINT TRIGGER purchase_party_ledger_complete
 AFTER INSERT OR UPDATE ON purchase_invoices
 DEFERRABLE INITIALLY DEFERRED
 FOR EACH ROW EXECUTE FUNCTION verify_purchase_party_ledger();
+
+CREATE FUNCTION verify_purchase_receipt_party_ledger() RETURNS trigger AS $
+DECLARE
+    e party_ledger_entries%ROWTYPE;
+    n BIGINT;
+BEGIN
+    SELECT count(*) INTO n
+    FROM party_ledger_entries
+    WHERE company_id=NEW.company_id AND source_type='purchase_receipt'
+      AND source_id=NEW.id AND party_role='supplier';
+    IF n<>1 THEN
+        RAISE EXCEPTION 'Purchase receipt must have exactly one supplier ledger entry' USING ERRCODE='23514';
+    END IF;
+
+    SELECT * INTO STRICT e
+    FROM party_ledger_entries
+    WHERE company_id=NEW.company_id AND source_type='purchase_receipt'
+      AND source_id=NEW.id AND party_role='supplier';
+    IF e.contact_id IS DISTINCT FROM NEW.supplier_id
+       OR e.business_date IS DISTINCT FROM NEW.business_date
+       OR e.journal_entry_id IS DISTINCT FROM NEW.journal_entry_id
+       OR e.debit_rial<>0 OR e.credit_rial IS DISTINCT FROM NEW.cost_rial THEN
+        RAISE EXCEPTION 'Supplier subledger does not reconcile to purchase receipt' USING ERRCODE='23514';
+    END IF;
+    RETURN NULL;
+END;
+$ LANGUAGE plpgsql;
+
+CREATE CONSTRAINT TRIGGER purchase_receipt_party_ledger_complete
+AFTER INSERT ON purchase_receipts
+DEFERRABLE INITIALLY DEFERRED
+FOR EACH ROW EXECUTE FUNCTION verify_purchase_receipt_party_ledger();
