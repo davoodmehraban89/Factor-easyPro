@@ -7,9 +7,10 @@
 **Files:** create migration `0018_party_ledger_entries.sql`; modify `purchase_invoice.rs`; extend `purchase_invoice_transactions.rs`.
 
 - [ ] Add company-scoped append-only party ledger entries with normalized customer/supplier balances.
+- [ ] Backfill existing purchase receipts and invoices before installing insert guards; fail on ambiguous source/journal reuse.
 - [ ] Enforce contact role, active state, journal scope/date and source invoice identity.
 - [ ] Add deferred purchase verification: exactly one supplier credit equal to purchase total.
-- [ ] Write supplier credit inside the existing purchase transaction.
+- [ ] Write supplier credit inside both the legacy single-line purchase and multi-line invoice transactions.
 - [ ] Add exact amount, replay, immutability and rollback tests.
 
 ## Task 2 — Sales relational schema and source reconciliation
