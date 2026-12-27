@@ -3,8 +3,7 @@ use crate::{
     inventory::{apply_in_transaction, StockDirection, StockMovementCommand},
     invoice_math::{add_amount, calculate_invoice_by_tax_rates, InvoiceLineInput},
     lock_journal_context, post_journal_in_transaction,
-    purchase_invoice::PurchaseResult,
-    resolve_tax_rule, JournalEntryRequest, JournalLineRequest,
+    JournalEntryRequest, JournalLineRequest,
 };
 use chrono::NaiveDate;
 use sha2::{Digest,Sha256};
@@ -111,7 +110,7 @@ pub async fn post_sales_invoice_with_tax_policy(
 
     let mut rules=Vec::with_capacity(ordered_tax_codes.len());
     for code in ordered_tax_codes {
-        rules.push(resolve_tax_rule(&mut tx,p.company,code,p.date).await?);
+        rules.push(crate::tax::resolve_tax_rule(&mut tx,p.company,code,p.date).await?);
     }
     let rates=rules.iter().map(|rule|rule.rate_bps).collect::<Vec<_>>();
     let taxed=calculate_invoice_by_tax_rates(
