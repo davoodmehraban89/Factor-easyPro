@@ -103,8 +103,46 @@ CREATE TRIGGER sales_invoice_header_guard
 BEFORE INSERT OR UPDATE OR DELETE ON sales_invoices
 FOR EACH ROW EXECUTE FUNCTION guard_journal_header();
 
-CREATE FUNCTION guard_sales_invoice_line() RETURNS trigger AS $$
-DECLARE is_sealed BOOLEAN;
+CREATE FUNCTION guard_sales_invoice_master_data() RETURNS trigger AS $
+DECLARE
+    contact_name TEXT;
+    contact_role TEXT;
+    contact_active BOOLEAN;
+    warehouse_active BOOLEAN;
+BEGIN
+    SELECT name,role,is_active
+    INTO contact_name,contact_role,contact_active
+    FROM contacts
+    WHERE company_id=NEW.company_id AND id=NEW.customer_id
+    FOR SHARE;
+    IF NOT FOUND OR contact_active IS DISTINCT FROM TRUE
+       OR contact_role NOT IN ('customer','both')
+       OR contact_name IS DISTINCT FROM NEW.customer_name THEN
+        RAISE EXCEPTION 'Sales customer snapshot is missing, inactive or inconsistent' USING ERRCODE='23514';
+    END IF;
+
+    SELECT active INTO warehouse_active
+    FROM warehouses
+    WHERE company_id=NEW.company_id AND id=NEW.warehouse_id
+    FOR SHARE;
+    IF NOT FOUND OR warehouse_active IS DISTINCT FROM TRUE THEN
+        RAISE EXCEPTION 'Sales warehouse is missing or inactive' USING ERRCODE='23514';
+    END IF;
+    RETURN NEW;
+END;
+$ LANGUAGE plpgsql;
+
+CREATE TRIGGER sales_invoice_master_data_guard
+BEFORE INSERT ON sales_invoices
+FOR EACH ROW EXECUTE FUNCTION guard_sales_invoice_master_data();
+
+CREATE FUNCTION guard_sales_invoice_line() RETURNS trigger AS $
+DECLARE
+    is_sealed BOOLEAN;
+    product_name TEXT;
+    product_unit_label TEXT;
+    product_track_inventory BOOLEAN;
+    product_active BOOLEAN;
 BEGIN
     SELECT sealed INTO is_sealed
     FROM sales_invoices
@@ -113,9 +151,21 @@ BEGIN
     IF is_sealed IS DISTINCT FROM FALSE THEN
         RAISE EXCEPTION 'Sales invoice is sealed or missing' USING ERRCODE='55000';
     END IF;
+
+    SELECT name,unit_label,track_inventory,active_for_sale
+    INTO product_name,product_unit_label,product_track_inventory,product_active
+    FROM products
+    WHERE company_id=NEW.company_id AND id=NEW.product_id
+    FOR SHARE;
+    IF NOT FOUND OR product_active IS DISTINCT FROM TRUE
+       OR product_track_inventory IS DISTINCT FROM NEW.track_inventory
+       OR product_name IS DISTINCT FROM NEW.product_name
+       OR product_unit_label IS DISTINCT FROM NEW.unit_label THEN
+        RAISE EXCEPTION 'Sales product snapshot is inactive or inconsistent' USING ERRCODE='23514';
+    END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$ LANGUAGE plpgsql;
 
 CREATE TRIGGER sales_invoice_line_insert
 BEFORE INSERT ON sales_invoice_lines
