@@ -13,6 +13,31 @@ CREATE TABLE sales_invoice_sequences (
     next_number BIGINT NOT NULL CHECK (next_number BETWEEN 1 AND 9007199254740991)
 );
 
+CREATE FUNCTION guard_sales_invoice_sequence() RETURNS trigger AS $
+BEGIN
+    IF TG_OP='INSERT' THEN
+        IF NEW.next_number<>2 THEN
+            RAISE EXCEPTION 'Sales invoice sequence must start at 1' USING ERRCODE='23514';
+        END IF;
+        RETURN NEW;
+    ELSIF TG_OP='UPDATE' THEN
+        IF NEW.company_id IS DISTINCT FROM OLD.company_id
+           OR NEW.next_number IS DISTINCT FROM OLD.next_number+1 THEN
+            RAISE EXCEPTION 'Sales invoice sequence may only advance by one' USING ERRCODE='55000';
+        END IF;
+        RETURN NEW;
+    END IF;
+    RAISE EXCEPTION 'Sales invoice sequence cannot be deleted' USING ERRCODE='55000';
+END;
+$ LANGUAGE plpgsql;
+
+CREATE TRIGGER sales_invoice_sequence_guard
+BEFORE INSERT OR UPDATE OR DELETE ON sales_invoice_sequences
+FOR EACH ROW EXECUTE FUNCTION guard_sales_invoice_sequence();
+CREATE TRIGGER sales_invoice_sequences_no_truncate
+BEFORE TRUNCATE ON sales_invoice_sequences
+FOR EACH STATEMENT EXECUTE FUNCTION prevent_posted_financial_mutation();
+
 CREATE TABLE sales_invoices (
     company_id UUID NOT NULL REFERENCES companies(id) ON DELETE RESTRICT,
     id UUID NOT NULL,
