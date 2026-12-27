@@ -44,10 +44,10 @@
 - [x] Test same-key concurrent retries, changed-payload conflict and cross-company rejection.
 - [x] Test insufficient stock and injected late-write failure rollback.
 - [x] Test sealed source immutability and database reconciliation.
-- [ ] Run full Host suite, backup/restore and Clippy on PostgreSQL 16 and 18 for the latest fault-injection-test SHA.
-- [ ] Record exact SHA/run evidence and remaining limits after the latest CI run completes.
+- [x] Run full Host suite, backup/restore and Clippy on PostgreSQL 16 and 18 for the fault-injection-test SHA.
+- [x] Record exact SHA/run evidence and remaining limits.
 
-**Current verification:** earlier SHA `5a8f723290bdfd3a185260992b6ed3027aea5e82` passed the focused PostgreSQL 16/18, backup/restore and Clippy workflow. Additional fault-injection tests have since been added; the latest run must pass before this task is closed.
+**Final verification:** code/test SHA `e8637c54ebd6ac1e594dfbfd60e3ffed663a4adc` passed full Host, PostgreSQL 16/18, backup/restore and Clippy in run `52066644175`. Final branch head `386587b71701333a17a0a31106ca7f4b49ecc86d` contains documentation-only follow-ups and passed the same workflow in run `52067015881`. Remaining limitations are listed in the parity map and PR #207.
 
 ## Stop conditions
 
