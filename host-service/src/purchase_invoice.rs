@@ -1,6 +1,7 @@
 //! Internal multi-line credit purchase, goods and services, with recoverable VAT.
 //! Effective-dated tax rules are selected explicitly by company, code and invoice date.
 use crate::{post_journal_in_transaction, JournalEntryRequest, JournalLineRequest};
+use crate::auth::{record_financial_audit_event, validate_actor_in_transaction, ActorContext};
 use crate::invoice_math::{add_amount, calculate_invoice, calculate_invoice_by_tax_rates, InvoiceLineInput};
 use crate::tax::{resolve_tax_rule, TaxPolicyError};
 use crate::inventory::{apply_in_transaction, StockDirection, StockMovementCommand};
@@ -59,25 +60,29 @@ pub enum InvoiceError {
     TaxPolicy(#[from] TaxPolicyError),
     #[error("journal rejected")]
     Journal,
+    #[error("financial actor is not authorized for purchase posting")]
+    Unauthorized,
     #[error("inventory rejected")]
     Inventory(#[from] crate::inventory::InventoryError),
     #[error("storage failed")]
     Database(#[from] sqlx::Error),
 }
 
-pub async fn post_purchase_invoice(pool: &PgPool, p: &PurchaseInvoice) -> Result<PurchaseResult, InvoiceError> {
-    post_purchase_invoice_internal(pool, p, PurchaseTaxPolicy::LegacyUniform).await
+pub async fn post_purchase_invoice(pool: &PgPool, actor: &ActorContext, p: &PurchaseInvoice) -> Result<PurchaseResult, InvoiceError> {
+    post_purchase_invoice_internal(pool, actor, p, PurchaseTaxPolicy::LegacyUniform).await
 }
 
 /// Post with one ordered tax code per line. The Host resolves all rules using
 /// the invoice date; clients never supply authoritative rates or rule IDs.
 pub async fn post_purchase_invoice_with_tax_policy(
     pool: &PgPool,
+    actor: &ActorContext,
     p: &PurchaseInvoice,
     ordered_tax_codes: &[String],
 ) -> Result<PurchaseResult, InvoiceError> {
     post_purchase_invoice_internal(
         pool,
+        actor,
         p,
         PurchaseTaxPolicy::EffectiveDated { tax_codes: ordered_tax_codes },
     ).await
@@ -85,6 +90,7 @@ pub async fn post_purchase_invoice_with_tax_policy(
 
 async fn post_purchase_invoice_internal(
     pool: &PgPool,
+    actor: &ActorContext,
     p: &PurchaseInvoice,
     policy: PurchaseTaxPolicy<'_>,
 ) -> Result<PurchaseResult, InvoiceError> {
@@ -123,6 +129,8 @@ async fn post_purchase_invoice_internal(
     };
     let hash = format!("{:x}", Sha256::digest(hash_payload.map_err(|_| InvoiceError::Conflict)?));
     let mut tx = pool.begin().await?;
+    validate_actor_in_transaction(&mut tx, actor, p.company, "purchases.post")
+        .await.map_err(|_| InvoiceError::Unauthorized)?;
     let reservation = sqlx::query("INSERT INTO purchase_invoice_commands(company_id,id,request_hash) VALUES ($1,$2,$3) ON CONFLICT DO NOTHING RETURNING id")
         .bind(p.company).bind(p.id).bind(&hash).fetch_optional(&mut *tx).await?;
     if reservation.is_none() {
@@ -184,16 +192,16 @@ async fn post_purchase_invoice_internal(
         if debit==0 && credit==0 { continue; }
         journal_lines.push(JournalLineRequest{account_id:*mappings.get(role).ok_or(InvoiceError::Mapping)?,debit_rial:debit,credit_rial:credit});
     }
-    let journal=post_journal_in_transaction(&mut tx,p.company,&JournalEntryRequest{
+    let journal=post_journal_in_transaction(&mut tx,actor,p.company,&JournalEntryRequest{
         business_date:p.date,description:format!("Purchase invoice {}",p.id),lines:journal_lines
     }).await.map_err(|_|InvoiceError::Journal)?;
     let number: i64=sqlx::query_scalar("INSERT INTO purchase_invoice_sequences(company_id,next_number) VALUES ($1,2) ON CONFLICT(company_id) DO UPDATE SET next_number=purchase_invoice_sequences.next_number+1 RETURNING next_number-1")
         .bind(p.company).fetch_one(&mut *tx).await?;
-    sqlx::query("INSERT INTO purchase_invoices(company_id,id,number,supplier_id,supplier_name,warehouse_id,business_date,journal_entry_id,subtotal_rial,discount_rial,net_rial,vat_bps,vat_rial,total_rial,tax_policy_mode) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)")
+    sqlx::query("INSERT INTO purchase_invoices(company_id,id,number,supplier_id,supplier_name,warehouse_id,business_date,journal_entry_id,subtotal_rial,discount_rial,net_rial,vat_bps,vat_rial,total_rial,tax_policy_mode,actor_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16)")
         .bind(p.company).bind(p.id).bind(number).bind(p.supplier).bind(supplier).bind(p.warehouse).bind(p.date)
         .bind(journal.journal_entry_id).bind(amounts.subtotal_rial).bind(p.discount_rial).bind(amounts.net_rial)
         .bind(header_vat_bps).bind(amounts.vat_rial).bind(amounts.total_rial).bind(tax_policy_mode)
-        .execute(&mut *tx).await?;
+        .bind(actor.user_id()).execute(&mut *tx).await?;
     // Deterministic stock lock ordering while preserving original line positions.
     let mut order=(0..p.lines.len()).collect::<Vec<_>>();
     order.sort_by_key(|&i|p.lines[i].product_id);
@@ -201,7 +209,7 @@ async fn post_purchase_invoice_internal(
         let line=&p.lines[i]; let calc=&amounts.lines[i];
         let (name,unit,tracked)=products.get(&line.product_id).ok_or(InvoiceError::MasterData)?;
         if *tracked {
-            apply_in_transaction(&mut tx,&StockMovementCommand{
+            apply_in_transaction(&mut tx,actor,&StockMovementCommand{
                 company_id:p.company,warehouse_id:p.warehouse,product_id:line.product_id,direction:StockDirection::In,
                 quantity_milli:line.amounts.quantity_milli,receipt_cost_rial:calc.net_rial,
                 reference_type:"purchase_invoice".into(),reference_id:p.id.to_string(),business_date:p.date,note:format!("line {}",i+1),
@@ -224,10 +232,21 @@ async fn post_purchase_invoice_internal(
             .bind(line_tax)
             .execute(&mut *tx).await?;
     }
-    sqlx::query("INSERT INTO party_ledger_entries(company_id,id,contact_id,party_role,source_type,source_id,business_date,journal_entry_id,debit_rial,credit_rial) VALUES ($1,$2,$3,'supplier','purchase_invoice',$4,$5,$6,0,$7)")
-        .bind(p.company).bind(Uuid::new_v4()).bind(p.supplier).bind(p.id).bind(p.date)
-        .bind(journal.journal_entry_id).bind(amounts.total_rial)
+    let party_ledger_id = Uuid::new_v4();
+    sqlx::query("INSERT INTO party_ledger_entries(company_id,id,contact_id,party_role,source_type,source_id,business_date,journal_entry_id,debit_rial,credit_rial,actor_user_id) VALUES ($1,$2,$3,'supplier','purchase_invoice',$4,$5,$6,0,$7,$8)")
+        .bind(p.company).bind(party_ledger_id).bind(p.supplier).bind(p.id).bind(p.date)
+        .bind(journal.journal_entry_id).bind(amounts.total_rial).bind(actor.user_id())
         .execute(&mut *tx).await?;
+    record_financial_audit_event(
+        &mut tx, actor, "financial.party_ledger_posted", "party_ledger_entry",
+        party_ledger_id, Some(journal.journal_entry_id),
+        serde_json::json!({"source_type":"purchase_invoice","source_id":p.id})
+    ).await?;
+    record_financial_audit_event(
+        &mut tx, actor, "financial.purchase_invoice_posted", "purchase_invoice",
+        p.id, Some(journal.journal_entry_id),
+        serde_json::json!({"number":number,"party_ledger_entry_id":party_ledger_id})
+    ).await?;
     sqlx::query("UPDATE purchase_invoices SET sealed=true WHERE company_id=$1 AND id=$2").bind(p.company).bind(p.id).execute(&mut *tx).await?;
     tx.commit().await?;
     Ok(PurchaseResult{journal_id:journal.journal_entry_id,number,total_rial:amounts.total_rial})
