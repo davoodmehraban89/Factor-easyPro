@@ -371,6 +371,7 @@ BEGIN
            OR NEW.debit_rial<>0 OR NEW.credit_rial IS DISTINCT FROM source_total THEN
             RAISE EXCEPTION 'Supplier ledger entry does not match purchase receipt' USING ERRCODE='23514';
         END IF;
+        PERFORM reconcile_purchase_receipt_sources(NEW.company_id,NEW.source_id);
     ELSE
         SELECT customer_id,business_date,journal_entry_id,total_rial,sealed
         INTO source_party,source_date,source_journal,source_total,source_sealed
