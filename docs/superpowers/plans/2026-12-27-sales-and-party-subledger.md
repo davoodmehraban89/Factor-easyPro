@@ -47,6 +47,8 @@
 - [ ] Run full Host suite, backup/restore and Clippy on PostgreSQL 16 and 18 for the latest fault-injection-test SHA.
 - [ ] Record exact SHA/run evidence and remaining limits after the latest CI run completes.
 
-**Current verification:** earlier SHA `5a8f723290bdfd3a185260992b6ed3027aea5e82` passed the focused PostgreSQL 16/18, backup/restore and Clippy workflow. Additional fault-injection tests have since been added; the latest run must pass before this task is closed.\n\n## Stop conditions
+**Current verification:** earlier SHA `5a8f723290bdfd3a185260992b6ed3027aea5e82` passed the focused PostgreSQL 16/18, backup/restore and Clippy workflow. Additional fault-injection tests have since been added; the latest run must pass before this task is closed.
+
+## Stop conditions
 
 Do not expose an API route or Client workflow until user identity, company membership, role-based authorization, audit actor attribution, safe secret storage and API threat model are implemented and reviewed. No settlement/return/refund behavior is implied by this plan.
