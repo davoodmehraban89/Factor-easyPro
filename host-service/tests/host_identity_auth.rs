@@ -89,9 +89,9 @@ async fn login_stores_only_token_digest_and_enforces_company_role_permissions(po
     )
     .await
     .unwrap();
-    assert_eq!(actor.user_id, user_id);
-    assert_eq!(actor.company_id, company_a);
-    assert_eq!(actor.role_key, "cashier");
+    assert_eq!(actor.user_id(), user_id);
+    assert_eq!(actor.company_id(), company_a);
+    assert_eq!(actor.role_key(), "cashier");
 
     assert!(matches!(
         authorize_session(
