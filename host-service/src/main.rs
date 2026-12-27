@@ -17,12 +17,6 @@ where
 {
     let database_url = env::var("FACTOR_HOST_DATABASE_URL")
         .map_err(|_| "FACTOR_HOST_DATABASE_URL is required")?;
-    let api_token = env::var("FACTOR_HOST_API_TOKEN")
-        .map_err(|_| "FACTOR_HOST_API_TOKEN is required; use a random secret of at least 32 bytes")?;
-    if api_token.len() < 32 {
-        return Err("FACTOR_HOST_API_TOKEN must contain at least 32 bytes".into());
-    }
-
     let bind: SocketAddr = env::var("FACTOR_HOST_BIND")
         .unwrap_or_else(|_| DEFAULT_BIND.to_string())
         .parse()?;
@@ -37,7 +31,7 @@ where
         .await?;
     connect_and_migrate(&pool).await?;
 
-    let app = router(AppState { pool, api_token });
+    let app = router(AppState { pool });
     let listener = tokio::net::TcpListener::bind(bind).await?;
     tracing::info!(address = %bind, "Factor-easyPro Host PoC listening on loopback only");
     axum::serve(listener, app).with_graceful_shutdown(shutdown).await?;
