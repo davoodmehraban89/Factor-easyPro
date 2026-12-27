@@ -15,6 +15,7 @@ use uuid::Uuid;
 
 pub const API_VERSION: &str = "v1";
 
+pub mod auth;
 pub mod domain;
 pub mod inventory;
 pub mod purchase;
