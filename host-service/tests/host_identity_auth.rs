@@ -1,4 +1,4 @@
-use chrono::{Duration, Utc};
+use chrono::Utc;
 use factor_easypro_host::auth::{
     authenticate, authorize_session, change_own_password, create_user, hash_password,
     revoke_session, set_company_membership, AuthError,
@@ -363,22 +363,22 @@ async fn user_management_is_audited_and_last_active_owner_is_protected(pool: PgP
         Err(AuthError::LastActiveOwner)
     ));
 
-    let events: Vec<(String, Option<Uuid>, Option<Uuid>)> = sqlx::query_as(
-        "SELECT event_type,actor_user_id,subject_user_id
+    let event_counts: (i64,i64,i64,i64) = sqlx::query_as(
+        "SELECT
+           count(*) FILTER (WHERE event_type='user.created'),
+           count(*) FILTER (WHERE event_type='membership.created'),
+           count(*) FILTER (WHERE event_type='membership.role_changed'),
+           count(*) FILTER (WHERE actor_user_id=$3 AND subject_user_id=$2)
          FROM host_security_audit_events
-         WHERE company_id=$1 AND subject_user_id=$2
-         ORDER BY occurred_at,id",
+         WHERE company_id=$1 AND subject_user_id=$2",
     )
     .bind(company_id)
     .bind(new_user_id)
-    .fetch_all(&pool)
+    .bind(owner_id)
+    .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(events.len(), 2);
-    assert_eq!(events[0].0, "user.created");
-    assert_eq!(events[1].0, "membership.created");
-    assert!(events.iter().all(|event| event.1 == Some(owner_id)));
-    assert!(events.iter().all(|event| event.2 == Some(new_user_id)));
+    assert_eq!(event_counts, (1,1,1,3));
 
     let changed = sqlx::query(
         "UPDATE host_security_audit_events SET metadata='{}'::jsonb WHERE company_id=$1",
