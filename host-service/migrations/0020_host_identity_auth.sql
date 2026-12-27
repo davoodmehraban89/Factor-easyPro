@@ -37,6 +37,7 @@ CREATE TABLE host_permissions (
         'company.read',
         'company.settings.manage',
         'accounts.read',
+        'journals.post',
         'contacts.read',
         'contacts.manage',
         'products.read',
@@ -62,6 +63,7 @@ INSERT INTO host_permissions(permission_key,description) VALUES
     ('company.read','Read company profile and active period'),
     ('company.settings.manage','Manage company settings'),
     ('accounts.read','Read chart of accounts'),
+    ('journals.post','Post journal entries'),
     ('contacts.read','Read contacts'),
     ('contacts.manage','Create and update contacts'),
     ('products.read','Read products and warehouses'),
@@ -95,6 +97,7 @@ WHERE r.role_key IN ('owner','admin');
 INSERT INTO host_role_permissions(role_key,permission_key) VALUES
     ('accountant','company.read'),
     ('accountant','accounts.read'),
+    ('accountant','journals.post'),
     ('accountant','contacts.read'),
     ('accountant','contacts.manage'),
     ('accountant','products.read'),
