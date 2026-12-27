@@ -168,6 +168,7 @@ CREATE TABLE host_security_audit_events (
         'auth.login_succeeded',
         'auth.login_failed',
         'auth.session_revoked',
+        'auth.password_change_failed',
         'authorization.denied',
         'user.created',
         'user.deactivated',
