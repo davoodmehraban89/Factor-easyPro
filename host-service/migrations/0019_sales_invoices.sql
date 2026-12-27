@@ -13,7 +13,7 @@ CREATE TABLE sales_invoice_sequences (
     next_number BIGINT NOT NULL CHECK (next_number BETWEEN 1 AND 9007199254740991)
 );
 
-CREATE FUNCTION guard_sales_invoice_sequence() RETURNS trigger AS $
+CREATE FUNCTION guard_sales_invoice_sequence() RETURNS trigger AS $$
 BEGIN
     IF TG_OP='INSERT' THEN
         IF NEW.next_number<>2 THEN
@@ -29,7 +29,7 @@ BEGIN
     END IF;
     RAISE EXCEPTION 'Sales invoice sequence cannot be deleted' USING ERRCODE='55000';
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE TRIGGER sales_invoice_sequence_guard
 BEFORE INSERT OR UPDATE OR DELETE ON sales_invoice_sequences
@@ -128,7 +128,7 @@ CREATE TRIGGER sales_invoice_header_guard
 BEFORE INSERT OR UPDATE OR DELETE ON sales_invoices
 FOR EACH ROW EXECUTE FUNCTION guard_journal_header();
 
-CREATE FUNCTION guard_sales_invoice_master_data() RETURNS trigger AS $
+CREATE FUNCTION guard_sales_invoice_master_data() RETURNS trigger AS $$
 DECLARE
     contact_name TEXT;
     contact_role TEXT;
@@ -155,13 +155,13 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE TRIGGER sales_invoice_master_data_guard
 BEFORE INSERT ON sales_invoices
 FOR EACH ROW EXECUTE FUNCTION guard_sales_invoice_master_data();
 
-CREATE FUNCTION guard_sales_invoice_line() RETURNS trigger AS $
+CREATE FUNCTION guard_sales_invoice_line() RETURNS trigger AS $$
 DECLARE
     is_sealed BOOLEAN;
     product_name TEXT;
@@ -190,7 +190,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$$ LANGUAGE plpgsql;
 
 CREATE TRIGGER sales_invoice_line_insert
 BEFORE INSERT ON sales_invoice_lines
