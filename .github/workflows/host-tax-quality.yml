@@ -1,8 +1,9 @@
-name: Host tax policy — focused quality gate
+name: Host tax, sales and party-ledger quality gate
 on:
   push:
     branches:
       - feat/issue-203-tax-policy
+      - feat/issue-203-sales-party-subledger
   workflow_dispatch:
 permissions:
   contents: read
