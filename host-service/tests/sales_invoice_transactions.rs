@@ -304,9 +304,9 @@ async fn goods_and_service_revenue_may_share_one_control_account(pool:PgPool){
         "SELECT account_id FROM sales_account_mappings WHERE company_id=$1 AND role='goods_revenue'"
     ).bind(f.invoice.company).fetch_one(&pool).await.unwrap();
     sqlx::query(
-        "UPDATE sales_account_mappings SET account_id=$3
+        "UPDATE sales_account_mappings SET account_id=$2
          WHERE company_id=$1 AND role='service_revenue'"
-    ).bind(f.invoice.company).bind(f.invoice.id).bind(goods_revenue)
+    ).bind(f.invoice.company).bind(goods_revenue)
      .execute(&pool).await.unwrap();
 
     let posted=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await.unwrap();
