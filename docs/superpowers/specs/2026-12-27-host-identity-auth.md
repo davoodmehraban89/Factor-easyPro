@@ -33,7 +33,7 @@ Draft security foundation for issue #208 under issue #203. The work is restricte
 
 ## Security contracts
 
-- Password hash uses Argon2id v=19 and library default parameters; 128-bit per-password salt.
+- Password hash uses Argon2id v=19 and library default parameters; 16-byte per-password salt (UUID-v4 entropy).
 - New passwords are 12–1024 UTF-8 bytes. Existing passwords are verified exactly as supplied.
 - Five consecutive failed attempts lock an active account for 15 minutes.
 - Login failures return one generic error for unknown, inactive, locked and incorrect-password cases.
