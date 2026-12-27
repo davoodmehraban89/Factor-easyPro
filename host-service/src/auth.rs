@@ -16,7 +16,6 @@ use uuid::Uuid;
 
 const MIN_PASSWORD_BYTES: usize = 12;
 const MAX_PASSWORD_BYTES: usize = 1024;
-const SESSION_MINUTES: i64 = 15;
 const LOCK_AFTER_FAILURES: i32 = 5;
 
 #[derive(Debug, Error)]
@@ -243,8 +242,7 @@ pub async fn authenticate(
     let token_hash = Sha256::digest(bearer_token.as_bytes()).to_vec();
     let session_id = Uuid::new_v4();
     let expires_at: DateTime<Utc> =
-        sqlx::query_scalar("SELECT now() + ($1 * interval '1 minute')")
-            .bind(SESSION_MINUTES as i32)
+        sqlx::query_scalar("SELECT now() + interval '15 minutes'")
             .fetch_one(&mut *tx)
             .await?;
 
