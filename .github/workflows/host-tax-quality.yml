@@ -4,6 +4,7 @@ on:
     branches:
       - feat/issue-203-tax-policy
       - feat/issue-203-sales-party-subledger
+      - feat/issue-208-host-identity-auth
   workflow_dispatch:
 permissions:
   contents: read
