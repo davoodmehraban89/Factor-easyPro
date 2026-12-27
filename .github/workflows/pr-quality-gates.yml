@@ -164,24 +164,14 @@ jobs:
           Copy-Item 'host-service/target/release/HOST-SHA256.txt' $stage
           Copy-Item 'host-service/scripts/install-host-service.ps1' $stage
           Copy-Item 'host-service/scripts/uninstall-host-service.ps1' $stage
+          Copy-Item 'host-service/scripts/verify-windows-service-runtime.ps1' $stage
           Copy-Item 'host-service/README_FA.md' $stage
-      - name: Register and remove Windows Host service (no database or service start)
+      - name: Start Windows Host service with PostgreSQL and verify readiness, stop and uninstall
         shell: pwsh
         run: |
           $stage = Join-Path $PWD 'factor-host-windows-preview'
-          $installDir = Join-Path $env:RUNNER_TEMP 'FactorEasyProHostServiceTest'
-          & (Join-Path $stage 'install-host-service.ps1') -InstallDirectory $installDir
-          if ($LASTEXITCODE -ne 0) { throw 'Host service registration script failed.' }
-          $service = Get-CimInstance Win32_Service -Filter "Name='FactorEasyProHost'"
-          if (-not $service) { throw 'Host service was not registered with SCM.' }
-          if ($service.StartMode -ne 'Manual') { throw "Expected Manual start mode, got $($service.StartMode)." }
-          if ($service.StartName -ne 'NT AUTHORITY\LocalService') { throw "Unexpected service identity: $($service.StartName)." }
-          if (-not (Test-Path -LiteralPath (Join-Path $installDir 'factor-easypro-host.exe'))) { throw 'Installed Host executable is missing.' }
-          & (Join-Path $stage 'uninstall-host-service.ps1')
-          if ($LASTEXITCODE -ne 0) { throw 'Host service removal script failed.' }
-          Start-Sleep -Seconds 2
-          if (Get-CimInstance Win32_Service -Filter "Name='FactorEasyProHost'") { throw 'Host service registration remains after uninstall.' }
-          Remove-Item -LiteralPath $installDir -Recurse -Force
+          $runtimeTest = Join-Path $stage 'verify-windows-service-runtime.ps1'
+          & $runtimeTest -InstallDirectory (Join-Path $env:RUNNER_TEMP 'FactorEasyProHostServiceRuntimeTest') -Port 18787
       - name: Upload standalone Host preview (not an installer)
         uses: actions/upload-artifact@v4
         with:
