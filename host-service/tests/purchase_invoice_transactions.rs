@@ -330,7 +330,7 @@ async fn effective_dated_purchase_rejects_more_than_250_lines_before_rule_querie
 }
 
 
-#[sqlx::test(migrations="\\./migrations")]
+#[sqlx::test(migrations="./migrations")]
 async fn purchase_invoice_posts_exact_supplier_subledger_credit_and_immutable_balance(pool:PgPool){
     let p=fixture(&pool).await;
     let posted=post_purchase_invoice(&pool,&p).await.unwrap();
