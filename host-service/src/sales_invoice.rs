@@ -1,5 +1,6 @@
 //! Atomic credit-sale posting with effective-dated tax, stock issue and COGS.
 use crate::{
+    auth::{record_financial_audit_event, validate_actor_in_transaction, ActorContext},
     inventory::{apply_in_transaction, StockDirection, StockMovementCommand},
     invoice_math::{add_amount, calculate_invoice_by_tax_rates, InvoiceLineInput},
     lock_journal_context, post_journal_in_transaction,
@@ -52,6 +53,8 @@ pub enum SalesError {
     TaxPolicy(#[from] crate::tax::TaxPolicyError),
     #[error("journal rejected")]
     Journal,
+    #[error("financial actor is not authorized for sales posting")]
+    Unauthorized,
     #[error("inventory rejected")]
     Inventory(#[from] crate::inventory::InventoryError),
     #[error("storage failed")]
@@ -64,6 +67,7 @@ pub enum SalesError {
 /// Clients do not supply rates, rule IDs, COGS or account destinations.
 pub async fn post_sales_invoice_with_tax_policy(
     pool: &PgPool,
+    actor: &ActorContext,
     p: &SalesInvoice,
     ordered_tax_codes: &[String],
 ) -> Result<SalesResult,SalesError> {
@@ -79,6 +83,8 @@ pub async fn post_sales_invoice_with_tax_policy(
     )).map_err(|_|SalesError::Conflict)?;
     let request_hash=format!("{:x}",Sha256::digest(hash_payload));
     let mut tx=pool.begin().await?;
+    validate_actor_in_transaction(&mut tx, actor, p.company, "sales.post")
+        .await.map_err(|_| SalesError::Unauthorized)?;
 
     let reservation=sqlx::query(
         "INSERT INTO sales_invoice_commands(company_id,id,request_hash)
@@ -227,7 +233,7 @@ pub async fn post_sales_invoice_with_tax_policy(
         let line=&p.lines[index];
         let product=products.get(&line.product_id).ok_or(SalesError::MasterData)?;
         if product.2 {
-            let change=apply_in_transaction(&mut tx,&StockMovementCommand {
+            let change=apply_in_transaction(&mut tx,actor,&StockMovementCommand {
                 company_id:p.company,
                 warehouse_id:p.warehouse,
                 product_id:line.product_id,
@@ -278,7 +284,7 @@ pub async fn post_sales_invoice_with_tax_policy(
         });
     }
 
-    let journal=post_journal_in_transaction(&mut tx,p.company,&JournalEntryRequest {
+    let journal=post_journal_in_transaction(&mut tx,actor,p.company,&JournalEntryRequest {
         business_date:p.date,
         description:format!("Sales invoice {}",p.id),
         lines:journal_lines,
@@ -303,7 +309,7 @@ pub async fn post_sales_invoice_with_tax_policy(
     .bind(p.company).bind(p.id).bind(number).bind(p.customer).bind(customer_name)
     .bind(p.warehouse).bind(p.date).bind(journal.journal_entry_id)
     .bind(taxed.amounts.subtotal_rial).bind(p.discount_rial).bind(taxed.amounts.net_rial)
-    .bind(taxed.amounts.vat_rial).bind(taxed.amounts.total_rial).bind(cogs_total)
+    .bind(taxed.amounts.vat_rial).bind(taxed.amounts.total_rial).bind(cogs_total).bind(actor.user_id())
     .execute(&mut *tx).await?;
 
     for (index,line) in p.lines.iter().enumerate() {
@@ -330,15 +336,26 @@ pub async fn post_sales_invoice_with_tax_policy(
         .execute(&mut *tx).await?;
     }
 
+    let party_ledger_id = Uuid::new_v4();
     sqlx::query(
         "INSERT INTO party_ledger_entries(
             company_id,id,contact_id,party_role,source_type,source_id,business_date,
-            journal_entry_id,debit_rial,credit_rial
-         ) VALUES($1,$2,$3,'customer','sales_invoice',$4,$5,$6,$7,0)"
+            journal_entry_id,debit_rial,credit_rial,actor_user_id
+         ) VALUES($1,$2,$3,'customer','sales_invoice',$4,$5,$6,$7,0,$8)"
     )
-    .bind(p.company).bind(Uuid::new_v4()).bind(p.customer).bind(p.id)
-    .bind(p.date).bind(journal.journal_entry_id).bind(taxed.amounts.total_rial)
+    .bind(p.company).bind(party_ledger_id).bind(p.customer).bind(p.id)
+    .bind(p.date).bind(journal.journal_entry_id).bind(taxed.amounts.total_rial).bind(actor.user_id())
     .execute(&mut *tx).await?;
+    record_financial_audit_event(
+        &mut tx, actor, "financial.party_ledger_posted", "party_ledger_entry",
+        party_ledger_id, Some(journal.journal_entry_id),
+        serde_json::json!({"source_type":"sales_invoice","source_id":p.id})
+    ).await?;
+    record_financial_audit_event(
+        &mut tx, actor, "financial.sales_invoice_posted", "sales_invoice",
+        p.id, Some(journal.journal_entry_id),
+        serde_json::json!({"number":number,"party_ledger_entry_id":party_ledger_id,"cogs_rial":cogs_total})
+    ).await?;
 
     sqlx::query("UPDATE sales_invoices SET sealed=true WHERE company_id=$1 AND id=$2")
         .bind(p.company).bind(p.id).execute(&mut *tx).await?;
