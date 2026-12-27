@@ -317,3 +317,159 @@ async fn goods_and_service_revenue_may_share_one_control_account(pool:PgPool){
      .fetch_one(&pool).await.unwrap();
     assert_eq!(revenue_credit,117_000);
 }
+
+
+async fn assert_no_sale_effects(pool:&PgPool,f:&Fixture){
+    for table in [
+        "sales_invoices","sales_invoice_lines","sales_invoice_commands",
+        "sales_invoice_sequences","sales_invoice_account_snapshots",
+        "journal_entries","journal_lines",
+    ] {
+        let count:i64=sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE company_id=$1"))
+            .bind(f.invoice.company).fetch_one(pool).await.unwrap();
+        assert_eq!(count,0,"{table} must roll back");
+    }
+    let ledger:i64=sqlx::query_scalar(
+        "SELECT count(*) FROM party_ledger_entries
+         WHERE company_id=$1 AND source_type='sales_invoice' AND source_id=$2"
+    ).bind(f.invoice.company).bind(f.invoice.id).fetch_one(pool).await.unwrap();
+    assert_eq!(ledger,0);
+    let movements:i64=sqlx::query_scalar(
+        "SELECT count(*) FROM stock_movements
+         WHERE company_id=$1 AND reference_type='sales_invoice' AND reference_id=$2"
+    ).bind(f.invoice.company).bind(f.invoice.id.to_string()).fetch_one(pool).await.unwrap();
+    assert_eq!(movements,0);
+    let stock:(i64,i64)=sqlx::query_as(
+        "SELECT quantity_milli,value_rial FROM inventory_balances
+         WHERE company_id=$1 AND warehouse_id=$2 AND product_id=$3"
+    ).bind(f.invoice.company).bind(f.invoice.warehouse).bind(f.goods)
+     .fetch_one(pool).await.unwrap();
+    assert_eq!(stock,(5_000,60_000));
+    let journal_number:i64=sqlx::query_scalar(
+        "SELECT next_number FROM company_document_sequences WHERE company_id=$1"
+    ).bind(f.invoice.company).fetch_one(pool).await.unwrap();
+    assert_eq!(journal_number,1);
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn wrong_revenue_account_destination_is_rejected_by_deferred_reconciliation(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    sqlx::query(
+        "CREATE FUNCTION swap_sales_revenue_accounts() RETURNS trigger AS $$
+         DECLARE goods UUID; service UUID;
+         BEGIN
+           SELECT account_id INTO goods FROM sales_account_mappings
+             WHERE company_id=NEW.company_id AND role='goods_revenue';
+           SELECT account_id INTO service FROM sales_account_mappings
+             WHERE company_id=NEW.company_id AND role='service_revenue';
+           IF NEW.account_id=goods THEN NEW.account_id:=service;
+           ELSIF NEW.account_id=service THEN NEW.account_id:=goods;
+           END IF;
+           RETURN NEW;
+         END; $$ LANGUAGE plpgsql"
+    ).execute(&pool).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER aa_swap_sales_revenue_accounts BEFORE INSERT ON journal_lines
+         FOR EACH ROW EXECUTE FUNCTION swap_sales_revenue_accounts()"
+    ).execute(&pool).await.unwrap();
+
+    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
+    assert!(matches!(result,Err(SalesError::Database(_))));
+    sqlx::query("DROP TRIGGER aa_swap_sales_revenue_accounts ON journal_lines")
+        .execute(&pool).await.unwrap();
+    sqlx::query("DROP FUNCTION swap_sales_revenue_accounts()")
+        .execute(&pool).await.unwrap();
+    assert_no_sale_effects(&pool,&f).await;
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn wrong_sales_stock_cost_is_rejected_and_everything_rolls_back(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    sqlx::query(
+        "CREATE FUNCTION corrupt_sales_stock_cost() RETURNS trigger AS $$
+         BEGIN
+           IF NEW.reference_type='sales_invoice' THEN NEW.cost_rial:=NEW.cost_rial+1; END IF;
+           RETURN NEW;
+         END; $$ LANGUAGE plpgsql"
+    ).execute(&pool).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER aa_corrupt_sales_stock_cost BEFORE INSERT ON stock_movements
+         FOR EACH ROW EXECUTE FUNCTION corrupt_sales_stock_cost()"
+    ).execute(&pool).await.unwrap();
+
+    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
+    assert!(result.is_err(),"a stock movement cost that differs from the line COGS snapshot must be rejected");
+    sqlx::query("DROP TRIGGER aa_corrupt_sales_stock_cost ON stock_movements")
+        .execute(&pool).await.unwrap();
+    sqlx::query("DROP FUNCTION corrupt_sales_stock_cost()")
+        .execute(&pool).await.unwrap();
+    assert_no_sale_effects(&pool,&f).await;
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn wrong_sales_stock_quantity_is_rejected_and_everything_rolls_back(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    sqlx::query(
+        "CREATE FUNCTION corrupt_sales_stock_quantity() RETURNS trigger AS $$
+         BEGIN
+           IF NEW.reference_type='sales_invoice' THEN NEW.quantity_milli:=NEW.quantity_milli+1; END IF;
+           RETURN NEW;
+         END; $$ LANGUAGE plpgsql"
+    ).execute(&pool).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER aa_corrupt_sales_stock_quantity BEFORE INSERT ON stock_movements
+         FOR EACH ROW EXECUTE FUNCTION corrupt_sales_stock_quantity()"
+    ).execute(&pool).await.unwrap();
+
+    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
+    assert!(result.is_err(),"a stock movement quantity that differs from the invoice line must be rejected");
+    sqlx::query("DROP TRIGGER aa_corrupt_sales_stock_quantity ON stock_movements")
+        .execute(&pool).await.unwrap();
+    sqlx::query("DROP FUNCTION corrupt_sales_stock_quantity()")
+        .execute(&pool).await.unwrap();
+    assert_no_sale_effects(&pool,&f).await;
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn missing_customer_party_event_is_rejected_by_deferred_constraint(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    sqlx::query(
+        "CREATE FUNCTION suppress_sales_party_ledger() RETURNS trigger AS $$
+         BEGIN
+           IF NEW.source_type='sales_invoice' THEN RETURN NULL; END IF;
+           RETURN NEW;
+         END; $$ LANGUAGE plpgsql"
+    ).execute(&pool).await.unwrap();
+    sqlx::query(
+        "CREATE TRIGGER zz_suppress_sales_party_ledger BEFORE INSERT ON party_ledger_entries
+         FOR EACH ROW EXECUTE FUNCTION suppress_sales_party_ledger()"
+    ).execute(&pool).await.unwrap();
+
+    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
+    assert!(matches!(result,Err(SalesError::Database(_))));
+    sqlx::query("DROP TRIGGER zz_suppress_sales_party_ledger ON party_ledger_entries")
+        .execute(&pool).await.unwrap();
+    sqlx::query("DROP FUNCTION suppress_sales_party_ledger()")
+        .execute(&pool).await.unwrap();
+    assert_no_sale_effects(&pool,&f).await;
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn cross_company_customer_cannot_be_used_in_sales_invoice(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    let other_company=Uuid::new_v4();
+    let other_customer=Uuid::new_v4();
+    sqlx::query("INSERT INTO companies(id,name) VALUES($1,'Other company')")
+        .bind(other_company).execute(&pool).await.unwrap();
+    sqlx::query(
+        "INSERT INTO contacts(company_id,id,name,role) VALUES($1,$2,'Foreign customer','customer')"
+    ).bind(other_company).bind(other_customer).execute(&pool).await.unwrap();
+
+    let mut invalid=f.invoice.clone();
+    invalid.customer=other_customer;
+    assert!(matches!(
+        post_sales_invoice_with_tax_policy(&pool,&invalid,&tax_codes()).await,
+        Err(SalesError::MasterData)
+    ));
+    assert_no_sale_effects(&pool,&f).await;
+}
