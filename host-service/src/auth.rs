@@ -49,10 +49,17 @@ pub struct SessionGrant {
 /// Internal server-derived identity. Never deserialize this from a Client request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActorContext {
-    pub user_id: Uuid,
-    pub company_id: Uuid,
-    pub role_key: String,
-    pub request_id: Uuid,
+    user_id: Uuid,
+    company_id: Uuid,
+    role_key: String,
+    request_id: Uuid,
+}
+
+impl ActorContext {
+    pub fn user_id(&self) -> Uuid { self.user_id }
+    pub fn company_id(&self) -> Uuid { self.company_id }
+    pub fn role_key(&self) -> &str { &self.role_key }
+    pub fn request_id(&self) -> Uuid { self.request_id }
 }
 
 pub fn hash_password(password: &str) -> Result<String, AuthError> {
