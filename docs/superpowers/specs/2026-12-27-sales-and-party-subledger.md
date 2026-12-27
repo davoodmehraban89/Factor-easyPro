@@ -8,7 +8,7 @@ The command is an internal transactional primitive, analogous to the existing pu
 
 ## Goals
 
-1. Record each posted credit purchase as a supplier-side subledger credit.
+1. Record both legacy single-line credit purchases and multi-line purchase invoices as supplier-side subledger credits, and backfill existing source documents.
 2. Record each posted credit sale as a customer-side subledger debit.
 3. Post a multi-line credit sale atomically with its journal, inventory issues, weighted-average COGS, tax snapshots, party ledger event, number and idempotency record.
 4. Reuse the effective-dated immutable tax-rule catalogue and deterministic per-rate-group integer tax arithmetic introduced in PR #206.
@@ -16,7 +16,10 @@ The command is an internal transactional primitive, analogous to the existing pu
 
 ## Accounting contract
 
-For a purchase invoice:
+For a legacy single-line purchase receipt:
+- supplier subledger: credit = receipt cost, debit = 0.
+
+For a multi-line purchase invoice:
 - supplier subledger: credit = invoice total, debit = 0;
 - purchase journal and source reconciliation remain unchanged;
 - the party ledger entry references the exact supplier, journal and business date.
@@ -50,7 +53,8 @@ Any failure must roll back every write, including the command reservation, seque
 ## Database invariants
 
 - Tenant isolation is enforced by composite company-scoped foreign keys.
-- A source invoice has exactly one party ledger event with the correct party role, amount, journal and date.
+- Every legacy purchase receipt, purchase invoice and sales invoice has exactly one party ledger event with the correct party role, amount, journal and date.
+- Existing purchase receipts and invoices are backfilled during migration before insert guards are installed; ambiguous journal reuse fails migration rather than silently dropping a balance.
 - Party ledger events are append-only and unique by company/source/role.
 - Sales account mappings are snapshotted at posting; later mapping changes do not rewrite history.
 - Sales invoice and line snapshots are immutable after sealing.
