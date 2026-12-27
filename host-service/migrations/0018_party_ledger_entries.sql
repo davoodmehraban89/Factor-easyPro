@@ -91,6 +91,26 @@ BEGIN
 END;
 $$ LANGUAGE plpgsql;
 
+-- Preserve pre-existing single-line purchase receipts and multi-line purchase invoices.
+-- This runs before the insert guard so historical sealed documents are not treated
+-- as new postings. A journal reused by two source documents fails the unique key
+-- and requires explicit historical reconciliation instead of silent omission.
+INSERT INTO party_ledger_entries(
+    company_id,id,contact_id,party_role,source_type,source_id,business_date,
+    journal_entry_id,debit_rial,credit_rial
+)
+SELECT company_id,gen_random_uuid(),supplier_id,'supplier','purchase_receipt',id,
+       business_date,journal_entry_id,0,cost_rial
+FROM purchase_receipts;
+
+INSERT INTO party_ledger_entries(
+    company_id,id,contact_id,party_role,source_type,source_id,business_date,
+    journal_entry_id,debit_rial,credit_rial
+)
+SELECT company_id,gen_random_uuid(),supplier_id,'supplier','purchase_invoice',id,
+       business_date,journal_entry_id,0,total_rial
+FROM purchase_invoices;
+
 CREATE TRIGGER party_ledger_entry_guard
 BEFORE INSERT ON party_ledger_entries
 FOR EACH ROW EXECUTE FUNCTION guard_party_ledger_entry();
