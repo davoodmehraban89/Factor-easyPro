@@ -20,6 +20,7 @@ pub mod inventory;
 pub mod purchase;
 pub mod invoice_math;
 pub mod purchase_invoice;
+pub mod sales_invoice;
 pub mod tax;
 
 #[derive(Clone)]
@@ -312,6 +313,69 @@ async fn post_journal_in_transaction(
         replayed: false,
     })
 
+}
+
+/// Acquire journal-side locks before a domain command locks inventory rows.
+—/// This keeps purchase and sales lock ordering consistent and avoids a
+/// period/account/sequence ↔ inventory deadlock under concurrent posting.
+pub(crate) async fn lock_journal_context(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    company_id: Uuid,
+    business_date: NaiveDate,
+    account_ids: &[Uuid],
+) -> Result<(), ()> {
+    let period: Option<Uuid> = sqlx::query_scalar(
+        "SELECT id FROM fiscal_periods
+         WHERE company_id=$1 AND $2 BETWEEN starts_on AND ends_on AND NOT closed
+         FOR SHARE"
+    )
+    .bind(company_id)
+    .bind(business_date)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| ())?;
+    if period.is_none() {
+        return Err(());
+    }
+
+    let accounts = sqlx::query(
+        "SELECT active,postable FROM accounts
+         WHERE company_id=$1 AND id=ANY($2)
+         ORDER BY id FOR SHARE"
+    )
+    .bind(company_id)
+    .bind(account_ids)
+    .fetch_all(&mut **tx)
+    .await
+    .map_err(|_| ())?;
+    let unique_count = account_ids.iter().copied()
+        .collect::<std::collections::HashSet<_>>()
+        .len();
+    if accounts.len() != unique_count {
+        return Err(());
+    }
+    for account in accounts {
+        if !account.try_get::<bool,_>("active").map_err(|_| ())?
+            || !account.try_get::<bool,_>("postable").map_err(|_| ())?
+        {
+            return Err(());
+        }
+    }
+
+    // post_journal_in_transaction updates this same row. Lock it now, before
+    // stock balances, so concurrent purchase and sale commands use one order.
+    let sequence: Option<i64> = sqlx::query_scalar(
+        "SELECT next_number FROM company_document_sequences
+         WHERE company_id=$1 FOR UPDATE"
+    )
+    .bind(company_id)
+    .fetch_optional(&mut **tx)
+    .await
+    .map_err(|_| ())?;
+    if sequence.is_none() {
+        return Err(());
+    }
+    Ok(())
 }
 
 #[cfg(test)]
