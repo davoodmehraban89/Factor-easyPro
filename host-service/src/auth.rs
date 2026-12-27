@@ -638,9 +638,9 @@ pub async fn change_own_password(
             None,
             Some(user_id),
             Some(user_id),
-            "auth.login_failed",
+            "auth.password_change_failed",
             request_id,
-            json!({"reason": "password_change_verification_failed"}),
+            json!({}),
         )
         .await?;
         tx.commit().await?;
