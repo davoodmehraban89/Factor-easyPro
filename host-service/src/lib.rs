@@ -160,8 +160,8 @@ async fn post_journal_entry(
     if idempotency_key.is_empty() || idempotency_key.len() > 128 {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_IDEMPOTENCY_KEY", "قالب کلید جلوگیری از ثبت تکراری معتبر نیست.", false);
     }
-    let (total_debit, total_credit) = match validate_request(&request) {
-        Ok(totals) => totals,
+    match validate_request(&request) {
+        Ok(_) => (),
         Err("JOURNAL_NOT_BALANCED") => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "JOURNAL_NOT_BALANCED", "جمع بدهکار و بستانکار باید برابر و بیشتر از صفر باشد.", false),
         Err("AMOUNT_OVERFLOW") => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "AMOUNT_OVERFLOW", "مجموع مبالغ از محدوده مجاز خارج است.", false),
         Err("INVALID_LINE_COUNT") => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "INVALID_LINE_COUNT", "سند باید بین ۲ تا ۵۰۰ ردیف داشته باشد.", false),
@@ -176,7 +176,7 @@ async fn post_journal_entry(
     let request_hash = format!("{:x}", Sha256::digest(serialized));
 
     match create_journal_entry(
-        &state.pool, &actor, company_id, idempotency_key, &request_hash, &request, total_debit, total_credit,
+        &state.pool, &actor, company_id, idempotency_key, &request_hash, &request,
     ).await {
         Ok((result, replayed)) => {
             let status = if replayed { StatusCode::OK } else { StatusCode::CREATED };
@@ -216,8 +216,6 @@ async fn create_journal_entry(
     idempotency_key: &str,
     request_hash: &str,
     request: &JournalEntryRequest,
-    _total_debit: i64,
-    _total_credit: i64,
 ) -> Result<(JournalEntryResponse, bool), PersistError> {
     let mut tx = pool.begin().await.map_err(PersistError::from)?;
     auth::validate_actor_in_transaction(&mut tx, actor, company_id, "journals.post")

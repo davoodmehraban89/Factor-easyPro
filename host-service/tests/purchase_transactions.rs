@@ -115,3 +115,34 @@ async fn rejects_inactive_supplier_and_foreign_accounts_without_stock_effect(poo
     assert_eq!(count(&pool,p.company,"stock_movements").await,0);
     assert_eq!(count(&pool,p.company,"idempotency_records").await,0);
 }
+
+#[sqlx::test(migrations="./migrations")]
+async fn actor_is_consistent_across_purchase_and_audit_and_replay_is_not_duplicated(pool: PgPool) {
+    let purchase=fixture(&pool).await;
+    let (actor, _)=common::actor_for_company(&pool,purchase.company,"accountant","purchases.post").await;
+    let journal=post_purchase(&pool,&actor,&purchase).await.unwrap();
+    let (retry_actor, _)=common::actor_for_company(&pool,purchase.company,"owner","purchases.post").await;
+    assert_eq!(post_purchase(&pool,&retry_actor,&purchase).await.unwrap(),journal);
+    for table in ["purchase_receipts","journal_entries","stock_movements","party_ledger_entries"] {
+        let stored: Vec<Uuid>=sqlx::query_scalar(&format!("SELECT actor_user_id FROM {table} WHERE company_id=$1"))
+            .bind(purchase.company).fetch_all(&pool).await.unwrap();
+        assert_eq!(stored,vec![actor.user_id()],"{table}");
+    }
+    let audit: Vec<Uuid>=sqlx::query_scalar("SELECT actor_user_id FROM host_security_audit_events WHERE company_id=$1 AND event_type LIKE 'financial.%'")
+        .bind(purchase.company).fetch_all(&pool).await.unwrap();
+    assert_eq!(audit.len(),4);
+    assert!(audit.iter().all(|id|*id==actor.user_id()));
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn revoked_or_wrong_company_actor_cannot_post_purchase(pool: PgPool) {
+    let purchase=fixture(&pool).await;
+    let other=fixture(&pool).await;
+    let (foreign, _)=common::actor_for_company(&pool,other.company,"owner","purchases.post").await;
+    assert!(matches!(post_purchase(&pool,&foreign,&purchase).await,Err(PurchaseError::Unauthorized)));
+    let (actor,token)=common::actor_for_company(&pool,purchase.company,"accountant","purchases.post").await;
+    factor_easypro_host::auth::revoke_session(&pool,&token,Uuid::new_v4()).await.unwrap();
+    assert!(matches!(post_purchase(&pool,&actor,&purchase).await,Err(PurchaseError::Unauthorized)));
+    assert_eq!(count(&pool,purchase.company,"journal_entries").await,0);
+    assert_eq!(count(&pool,purchase.company,"purchase_receipts").await,0);
+}

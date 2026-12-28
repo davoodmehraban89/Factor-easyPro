@@ -5,6 +5,7 @@ on:
       - feat/issue-203-tax-policy
       - feat/issue-203-sales-party-subledger
       - feat/issue-208-host-identity-auth
+      - feat/issue-210-financial-actor-attribution
   workflow_dispatch:
 permissions:
   contents: read
