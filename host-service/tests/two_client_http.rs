@@ -1,3 +1,4 @@
+mod common;
 use axum::{middleware, Router};
 use factor_easypro_host::{router, AppState};
 use serde_json::{json, Value};
@@ -12,9 +13,7 @@ use std::{
 use tokio::{net::TcpListener, sync::oneshot, task::JoinHandle};
 use uuid::Uuid;
 
-const TOKEN: &str = "two-client-http-test-token-with-at-least-32-bytes";
-
-async fn seeded_app(pool: PgPool) -> (Router, Uuid, Uuid, Uuid) {
+async fn seeded_app(pool: PgPool) -> (Router, Uuid, Uuid, Uuid, String, String) {
     let company_id = Uuid::new_v4();
     let debit_account_id = Uuid::new_v4();
     let credit_account_id = Uuid::new_v4();
@@ -35,14 +34,15 @@ async fn seeded_app(pool: PgPool) -> (Router, Uuid, Uuid, Uuid) {
     .await
     .unwrap();
 
+    let (_, token_a) = common::actor_for_company(&pool, company_id, "owner", "journals.post").await;
+    let (_, token_b) = common::actor_for_company(&pool, company_id, "accountant", "journals.post").await;
     (
-        router(AppState {
-            pool,
-            api_token: TOKEN.to_string(),
-        }),
+        router(AppState { pool }),
         company_id,
         debit_account_id,
         credit_account_id,
+        token_a,
+        token_b,
     )
 }
 
@@ -68,7 +68,7 @@ async fn start_server(app: Router) -> (String, JoinHandle<()>) {
 
 #[sqlx::test(migrations = "./migrations")]
 async fn two_independent_http_clients_post_concurrently_without_duplicate_document(pool: PgPool) {
-    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    let (app, company, debit, credit, token_a, token_b) = seeded_app(pool.clone()).await;
     let (base_url, server) = start_server(app).await;
     let url = format!("{base_url}/api/v1/companies/{company}/journal-entries");
     let body = payload(debit, credit, 125_000);
@@ -78,13 +78,13 @@ async fn two_independent_http_clients_post_concurrently_without_duplicate_docume
     let (response_a, response_b) = tokio::join!(
         client_a
             .post(&url)
-            .bearer_auth(TOKEN)
+            .bearer_auth(&token_a)
             .header("idempotency-key", "two-http-clients-same-command")
             .json(&body)
             .send(),
         client_b
             .post(&url)
-            .bearer_auth(TOKEN)
+            .bearer_auth(&token_b)
             .header("idempotency-key", "two-http-clients-same-command")
             .json(&body)
             .send()
@@ -119,7 +119,7 @@ async fn two_independent_http_clients_post_concurrently_without_duplicate_docume
 
 #[sqlx::test(migrations = "./migrations")]
 async fn two_http_clients_with_distinct_commands_receive_unique_document_numbers(pool: PgPool) {
-    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    let (app, company, debit, credit, token_a, token_b) = seeded_app(pool.clone()).await;
     let (base_url, server) = start_server(app).await;
     let url = format!("{base_url}/api/v1/companies/{company}/journal-entries");
     let client_a = reqwest::Client::new();
@@ -128,13 +128,13 @@ async fn two_http_clients_with_distinct_commands_receive_unique_document_numbers
     let (response_a, response_b) = tokio::join!(
         client_a
             .post(&url)
-            .bearer_auth(TOKEN)
+            .bearer_auth(&token_a)
             .header("idempotency-key", "client-a-command")
             .json(&payload(debit, credit, 50_000))
             .send(),
         client_b
             .post(&url)
-            .bearer_auth(TOKEN)
+            .bearer_auth(&token_b)
             .header("idempotency-key", "client-b-command")
             .json(&payload(debit, credit, 75_000))
             .send()
@@ -163,7 +163,7 @@ async fn two_http_clients_with_distinct_commands_receive_unique_document_numbers
 
 #[sqlx::test(migrations = "./migrations")]
 async fn retry_after_client_disconnect_replays_committed_document(pool: PgPool) {
-    let (app, company, debit, credit) = seeded_app(pool.clone()).await;
+    let (app, company, debit, credit, token_a, token_b) = seeded_app(pool.clone()).await;
     let (committed_tx, committed_rx) = oneshot::channel::<()>();
     let committed_tx = Arc::new(Mutex::new(Some(committed_tx)));
     let delay_first_response = Arc::new(AtomicBool::new(true));
@@ -197,7 +197,7 @@ async fn retry_after_client_disconnect_replays_committed_document(pool: PgPool) 
     let first_request = tokio::spawn(async move {
         first_client
             .post(first_url)
-            .bearer_auth(TOKEN)
+            .bearer_auth(&token_a)
             .header("idempotency-key", "lost-response-retry-key")
             .json(&first_body)
             .send()
@@ -213,7 +213,7 @@ async fn retry_after_client_disconnect_replays_committed_document(pool: PgPool) 
 
     let retry_response = reqwest::Client::new()
         .post(&url)
-        .bearer_auth(TOKEN)
+        .bearer_auth(&token_b)
         .header("idempotency-key", "lost-response-retry-key")
         .json(&body)
         .send()

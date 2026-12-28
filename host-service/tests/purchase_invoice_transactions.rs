@@ -128,7 +128,7 @@ async fn cannot_append_movement_to_sealed_purchase(pool: PgPool) {
     post_invoice(&pool,&p).await.unwrap();
     let mut tx=pool.begin().await.unwrap();
     sqlx::query("UPDATE inventory_balances SET quantity_milli=quantity_milli+1000, value_rial=value_rial+100, version=version+1 WHERE company_id=$1 AND warehouse_id=$2 AND product_id=$3").bind(p.company).bind(p.warehouse).bind(p.lines[0].product_id).execute(&mut *tx).await.unwrap();
-    let insert=sqlx::query("INSERT INTO stock_movements(company_id,id,warehouse_id,product_id,direction,quantity_milli,cost_rial,reference_type,reference_id,business_date,note) VALUES($1,$2,$3,$4,'in',1000,100,'purchase_invoice',$5,$6,'line 1')").bind(p.company).bind(Uuid::new_v4()).bind(p.warehouse).bind(p.lines[0].product_id).bind(p.id.to_string()).bind(p.date).execute(&mut *tx).await;
+    let insert=sqlx::query("INSERT INTO stock_movements(company_id,id,warehouse_id,product_id,direction,quantity_milli,cost_rial,reference_type,reference_id,business_date,note,actor_user_id) VALUES($1,$2,$3,$4,'in',1000,100,'purchase_invoice',$5,$6,'line 1',(SELECT actor_user_id FROM purchase_invoices WHERE company_id=$1 AND id=$5::uuid))").bind(p.company).bind(Uuid::new_v4()).bind(p.warehouse).bind(p.lines[0].product_id).bind(p.id.to_string()).bind(p.date).execute(&mut *tx).await;
     let err=match insert {
         Err(err)=>{tx.rollback().await.unwrap();err},
         Ok(_)=>tx.commit().await.expect_err("sealed purchase accepted extra movement"),
