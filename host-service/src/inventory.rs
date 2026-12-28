@@ -1,5 +1,5 @@
 //! Transactional inventory posting over the immutable stock movement ledger.
-use crate::{auth::{record_financial_audit_event, validate_actor_in_transaction, ActorContext, AuthError}, domain::{self, DomainError, StockBalance, StockChange}};
+use crate::{auth::{record_financial_audit_event, validate_actor_in_transaction, ActorContext}, domain::{self, DomainError, StockBalance, StockChange}};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPool, Postgres, Row, Transaction};
 use thiserror::Error;

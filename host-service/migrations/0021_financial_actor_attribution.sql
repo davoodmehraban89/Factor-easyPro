@@ -1,3 +1,30 @@
+-- Extend the previous migration without changing its checksum.
+ALTER TABLE host_permissions DROP CONSTRAINT host_permissions_permission_key_check;
+ALTER TABLE host_permissions ADD CONSTRAINT host_permissions_permission_key_check CHECK (permission_key IN (
+        'company.read',
+        'company.settings.manage',
+        'accounts.read',
+        'contacts.read',
+        'contacts.manage',
+        'products.read',
+        'products.manage',
+        'sales.read',
+        'sales.post',
+        'purchases.read',
+        'purchases.post',
+        'inventory.read',
+        'inventory.move',
+        'treasury.read',
+        'treasury.receive',
+        'treasury.pay',
+        'reports.read',
+        'users.manage',
+        'audit.read',
+        'backups.manage'
+    ,'journals.post'));
+INSERT INTO host_permissions(permission_key,description) VALUES ('journals.post','Post journal entries');
+INSERT INTO host_role_permissions(role_key,permission_key) VALUES ('owner','journals.post'),('admin','journals.post'),('accountant','journals.post');
+
 -- Authenticated actor attribution for every new Host-originated financial write.
 -- Existing historical rows remain NULL; no human actor is fabricated for legacy data.
 
