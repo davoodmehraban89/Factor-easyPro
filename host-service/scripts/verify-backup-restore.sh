@@ -43,7 +43,7 @@ UPDATE company_document_sequences SET next_number=2;
 INSERT INTO idempotency_records(company_id,idempotency_key,request_hash,response_json)
 VALUES ('00000000-0000-0000-0000-000000000001','synthetic-opening',repeat('a',64),'{"document_number":1}'::jsonb);
 -- Populate an actual allocated supplier payment and its original purchase.
-DO $
+DO $fixture$
 DECLARE
     c UUID:='00000000-0000-0000-0000-000000000001';
     actor UUID:='00000000-0000-0000-0000-000000000009';
@@ -101,7 +101,7 @@ BEGIN
     UPDATE treasury_settlements SET sealed=true WHERE company_id=c AND id=payment_id;
     UPDATE company_document_sequences SET next_number=4 WHERE company_id=c;
 END;
-$;
+$fixture$;
 COMMIT;
 SQL
 pg_dump --format=custom --no-owner --no-acl "$src" > "$tmp/backup.dump"
