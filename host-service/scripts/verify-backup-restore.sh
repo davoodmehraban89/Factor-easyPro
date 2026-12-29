@@ -29,12 +29,16 @@ INSERT INTO fiscal_periods(company_id,id,name,starts_on,ends_on) VALUES ('000000
 INSERT INTO accounts(id,company_id,code,name) VALUES
 ('00000000-0000-0000-0000-000000000002','00000000-0000-0000-0000-000000000001','101','Cash'),
 ('00000000-0000-0000-0000-000000000003','00000000-0000-0000-0000-000000000001','301','Capital');
-INSERT INTO journal_entries(id,company_id,document_number,business_date,description) VALUES
-('00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001',1,'2026-12-26','Synthetic opening');
+-- Non-login synthetic fixture; never a production credential.
+INSERT INTO host_users(id,username,password_hash) VALUES ('00000000-0000-0000-0000-000000000009','backup_fixture','$argon2id$synthetic-non-login-fixture');
+INSERT INTO company_memberships(company_id,user_id,role_key) VALUES ('00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000009','owner');
+INSERT INTO journal_entries(id,company_id,document_number,business_date,description,actor_user_id) VALUES
+('00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000001',1,'2026-12-26','Synthetic opening','00000000-0000-0000-0000-000000000009');
 INSERT INTO journal_lines(id,company_id,journal_entry_id,account_id,debit_rial,credit_rial) VALUES
 ('00000000-0000-0000-0000-000000000005','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000002',100000,0),
 ('00000000-0000-0000-0000-000000000006','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000003',0,100000);
 UPDATE journal_entries SET sealed=TRUE WHERE id='00000000-0000-0000-0000-000000000004';
+INSERT INTO host_security_audit_events(id,company_id,actor_user_id,event_type,request_id,target_type,target_id,journal_entry_id) VALUES ('00000000-0000-0000-0000-000000000010','00000000-0000-0000-0000-000000000001','00000000-0000-0000-0000-000000000009','financial.journal_posted','00000000-0000-0000-0000-000000000011','journal_entry','00000000-0000-0000-0000-000000000004','00000000-0000-0000-0000-000000000004');
 UPDATE company_document_sequences SET next_number=2;
 INSERT INTO idempotency_records(company_id,idempotency_key,request_hash,response_json)
 VALUES ('00000000-0000-0000-0000-000000000001','synthetic-opening',repeat('a',64),'{"document_number":1}'::jsonb);
@@ -42,7 +46,7 @@ COMMIT;
 SQL
 pg_dump --format=custom --no-owner --no-acl "$src" > "$tmp/backup.dump"
 pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname="$dst" "$tmp/backup.dump"
-for table in companies fiscal_periods accounts journal_entries journal_lines company_document_sequences idempotency_records; do
+for table in companies fiscal_periods accounts journal_entries journal_lines company_document_sequences idempotency_records host_users host_roles host_permissions host_role_permissions company_memberships host_sessions host_security_audit_events; do
   for side in src dst; do
     psql "${!side}" -X -At -v ON_ERROR_STOP=1 -c "SELECT row_to_json(t)::text FROM $table t ORDER BY row_to_json(t)::text" > "$tmp/$side-$table"
   done
@@ -53,8 +57,8 @@ echo "Backup restore reconciliation passed"
 
 # Verify restored constraints still reject unbalanced postings.
 if psql "$dst" -X -v ON_ERROR_STOP=1 <<'SQL'
-INSERT INTO journal_entries(id,company_id,document_number,business_date,description)
-VALUES ('00000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000001',2,'2026-12-26','Invalid empty posting');
+INSERT INTO journal_entries(id,company_id,document_number,business_date,description,actor_user_id)
+VALUES ('00000000-0000-0000-0000-000000000007','00000000-0000-0000-0000-000000000001',2,'2026-12-26','Invalid empty posting','00000000-0000-0000-0000-000000000009');
 SQL
 then
   echo "Restored database accepted an invalid posting" >&2

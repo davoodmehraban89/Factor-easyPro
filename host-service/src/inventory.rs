@@ -1,5 +1,5 @@
 //! Transactional inventory posting over the immutable stock movement ledger.
-use crate::domain::{self, DomainError, StockBalance, StockChange};
+use crate::{auth::{record_financial_audit_event, validate_actor_in_transaction, ActorContext}, domain::{self, DomainError, StockBalance, StockChange}};
 use chrono::NaiveDate;
 use sqlx::{postgres::PgPool, Postgres, Row, Transaction};
 use thiserror::Error;
@@ -41,14 +41,19 @@ pub enum InventoryError {
     NotInventoryProduct,
     #[error("outbound movement must not supply a receipt cost")]
     InvalidOutboundCost,
+    #[error("financial actor is not authorized for this company movement")]
+    Unauthorized,
 }
 
 pub async fn apply_stock_movement(
     pool: &PgPool,
+    actor: &ActorContext,
     command: StockMovementCommand,
 ) -> Result<StockChange, InventoryError> {
     let mut tx = pool.begin().await?;
-    match apply_in_transaction(&mut tx, &command).await {
+    validate_actor_in_transaction(&mut tx, actor, command.company_id, "inventory.move")
+        .await.map_err(|_| InventoryError::Unauthorized)?;
+    match apply_in_transaction(&mut tx, actor, &command).await {
         Ok(change) => {
             tx.commit().await?;
             Ok(change)
@@ -62,8 +67,14 @@ pub async fn apply_stock_movement(
 
 pub(crate) async fn apply_in_transaction(
     tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
     command: &StockMovementCommand,
 ) -> Result<StockChange, InventoryError> {
+    if !matches!(actor.permission(), "inventory.move" | "purchases.post" | "sales.post") {
+        return Err(InventoryError::Unauthorized);
+    }
+    validate_actor_in_transaction(tx, actor, command.company_id, actor.permission())
+        .await.map_err(|_| InventoryError::Unauthorized)?;
     let warehouse = sqlx::query(
         "SELECT active FROM warehouses WHERE company_id=$1 AND id=$2 FOR SHARE"
     )
@@ -117,13 +128,26 @@ pub(crate) async fn apply_in_transaction(
     .bind(change.balance.quantity_units).bind(change.balance.value_rial)
     .execute(&mut **tx).await?;
 
+    let movement_id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO stock_movements(company_id,id,warehouse_id,product_id,direction,quantity_milli,cost_rial,reference_type,reference_id,business_date,note) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)"
+        "INSERT INTO stock_movements(company_id,id,warehouse_id,product_id,direction,quantity_milli,cost_rial,reference_type,reference_id,business_date,note,actor_user_id) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)"
     )
-    .bind(command.company_id).bind(Uuid::new_v4()).bind(command.warehouse_id).bind(command.product_id)
+    .bind(command.company_id).bind(movement_id).bind(command.warehouse_id).bind(command.product_id)
     .bind(command.direction.as_str()).bind(command.quantity_milli).bind(change.cost_rial)
     .bind(&command.reference_type).bind(&command.reference_id).bind(command.business_date).bind(&command.note)
+    .bind(actor.user_id())
     .execute(&mut **tx).await?;
+    record_financial_audit_event(
+        tx, actor, "financial.stock_movement_posted", "stock_movement",
+        movement_id, None,
+        serde_json::json!({
+            "reference_type": command.reference_type,
+            "reference_id": command.reference_id,
+            "direction": command.direction.as_str(),
+            "quantity_milli": command.quantity_milli,
+            "cost_rial": change.cost_rial
+        })
+    ).await?;
 
     Ok(change)
 }

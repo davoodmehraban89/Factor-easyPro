@@ -50,9 +50,11 @@ pub struct SessionGrant {
 /// Internal server-derived identity. Never deserialize this from a Client request.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ActorContext {
+    session_id: Uuid,
     user_id: Uuid,
     company_id: Uuid,
     role_key: String,
+    permission: String,
     request_id: Uuid,
 }
 
@@ -60,6 +62,7 @@ impl ActorContext {
     pub fn user_id(&self) -> Uuid { self.user_id }
     pub fn company_id(&self) -> Uuid { self.company_id }
     pub fn role_key(&self) -> &str { &self.role_key }
+    pub fn permission(&self) -> &str { &self.permission }
     pub fn request_id(&self) -> Uuid { self.request_id }
 }
 
@@ -302,8 +305,8 @@ pub async fn authorize_session(
     };
 
     let mut tx = pool.begin().await?;
-    let user_id: Option<Uuid> = sqlx::query_scalar(
-        "SELECT u.id
+    let identity: Option<(Uuid, Uuid)> = sqlx::query_as(
+        "SELECT u.id,s.id
          FROM host_sessions s
          JOIN host_users u ON u.id=s.user_id
          WHERE s.token_hash=$1
@@ -317,7 +320,7 @@ pub async fn authorize_session(
     .fetch_optional(&mut *tx)
     .await?;
 
-    let Some(user_id) = user_id else {
+    let Some((user_id, session_id)) = identity else {
         tx.rollback().await?;
         return Err(AuthError::Unauthenticated);
     };
@@ -358,9 +361,11 @@ pub async fn authorize_session(
 
     tx.commit().await?;
     Ok(ActorContext {
+        session_id,
         user_id,
         company_id,
         role_key,
+        permission: permission.to_string(),
         request_id,
     })
 }
@@ -413,10 +418,79 @@ pub async fn revoke_session(
     Ok(())
 }
 
+
+/// Revalidate a previously authorized actor inside the financial transaction.
+/// The actor's company and permission are server-derived; current membership is
+/// checked again to close the authorization-to-posting race.
+pub(crate) async fn validate_actor_in_transaction(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
+    company_id: Uuid,
+    required_permission: &str,
+) -> Result<(), AuthError> {
+    if actor.company_id != company_id || actor.permission != required_permission {
+        return Err(AuthError::Forbidden);
+    }
+    let authorized: Option<Uuid> = sqlx::query_scalar(
+        "SELECT m.user_id
+         FROM company_memberships m
+         JOIN host_users u ON u.id=m.user_id
+         JOIN host_sessions s ON s.user_id=u.id AND s.id=$4
+         JOIN host_role_permissions rp ON rp.role_key=m.role_key
+         WHERE m.company_id=$1 AND m.user_id=$2
+           AND m.is_active AND u.is_active
+           AND s.revoked_at IS NULL AND s.expires_at > clock_timestamp()
+           AND s.credential_version=u.credential_version
+           AND rp.permission_key=$3
+         FOR SHARE OF m,u,s",
+    )
+    .bind(company_id)
+    .bind(actor.user_id)
+    .bind(required_permission)
+    .bind(actor.session_id)
+    .fetch_optional(&mut **tx)
+    .await?;
+    if authorized.is_none() {
+        return Err(AuthError::Forbidden);
+    }
+    Ok(())
+}
+
+/// Persist a financial audit event in the same transaction as the posting.
+pub(crate) async fn record_financial_audit_event(
+    tx: &mut Transaction<'_, Postgres>,
+    actor: &ActorContext,
+    event_type: &str,
+    target_type: &str,
+    target_id: Uuid,
+    journal_entry_id: Option<Uuid>,
+    metadata: Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO host_security_audit_events(
+            id,company_id,actor_user_id,event_type,request_id,metadata,
+            target_type,target_id,journal_entry_id
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9)",
+    )
+    .bind(Uuid::new_v4())
+    .bind(actor.company_id)
+    .bind(actor.user_id)
+    .bind(event_type)
+    .bind(actor.request_id)
+    .bind(metadata)
+    .bind(target_type)
+    .bind(target_id)
+    .bind(journal_entry_id)
+    .execute(&mut **tx)
+    .await?;
+    Ok(())
+}
+
 async fn actor_management_role(
     tx: &mut Transaction<'_, Postgres>,
     actor: &ActorContext,
 ) -> Result<String, AuthError> {
+    validate_actor_in_transaction(tx, actor, actor.company_id, "users.manage").await?;
     let role: Option<String> = sqlx::query_scalar(
         "SELECT m.role_key
          FROM company_memberships m
@@ -503,6 +577,9 @@ pub async fn set_company_membership(
     is_active: bool,
 ) -> Result<(), AuthError> {
     let mut tx = pool.begin().await?;
+    // Serialize ownership changes before taking membership locks.
+    sqlx::query("SELECT id FROM companies WHERE id=$1 FOR UPDATE")
+        .bind(actor.company_id).fetch_one(&mut *tx).await?;
     let actor_role = actor_management_role(&mut tx, actor).await?;
     let role_exists: bool =
         sqlx::query_scalar("SELECT EXISTS(SELECT 1 FROM host_roles WHERE role_key=$1)")
@@ -536,10 +613,13 @@ pub async fn set_company_membership(
     if let Some(row) = existing {
         let old_role: String = row.try_get("role_key")?;
         let old_active: bool = row.try_get("is_active")?;
+        if old_role == "owner" && actor_role != "owner" {
+            return Err(AuthError::Forbidden);
+        }
         if old_role == "owner" && old_active && (role_key != "owner" || !is_active) {
             let active_owners: i64 = sqlx::query_scalar(
-                "SELECT count(*) FROM company_memberships
-                 WHERE company_id=$1 AND role_key='owner' AND is_active",
+                "SELECT count(*) FROM company_memberships m JOIN host_users u ON u.id=m.user_id
+                 WHERE m.company_id=$1 AND m.role_key='owner' AND m.is_active AND u.is_active",
             )
             .bind(actor.company_id)
             .fetch_one(&mut *tx)

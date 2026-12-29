@@ -1,3 +1,4 @@
+mod common;
 use factor_easypro_host::purchase::{post_purchase, Purchase, PurchaseError};
 use chrono::NaiveDate;
 use sqlx::PgPool;
@@ -25,6 +26,17 @@ async fn fixture(pool: &PgPool) -> Purchase {
     p
 }
 
+
+async fn post_with_actor(
+    pool: &PgPool,
+    purchase: &Purchase,
+) -> Result<Uuid, PurchaseError> {
+    let (actor, _) = common::actor_for_company(
+        pool, purchase.company, "owner", "purchases.post",
+    ).await;
+    post_purchase(pool, &actor, purchase).await
+}
+
 async fn count(pool: &PgPool, company: Uuid, table: &str) -> i64 {
     sqlx::query_scalar(&format!("SELECT count(*) FROM {table} WHERE company_id=$1"))
         .bind(company).fetch_one(pool).await.unwrap()
@@ -33,7 +45,7 @@ async fn count(pool: &PgPool, company: Uuid, table: &str) -> i64 {
 #[sqlx::test(migrations="./migrations")]
 async fn purchase_posts_once_even_with_concurrent_retries(pool: PgPool) {
     let p = fixture(&pool).await;
-    let (a,b) = tokio::join!(post_purchase(&pool,&p),post_purchase(&pool,&p));
+    let (a,b) = tokio::join!(post_with_actor(&pool,&p),post_with_actor(&pool,&p));
     let id = a.unwrap();
     assert_eq!(id,b.unwrap());
     for table in ["purchase_receipts","journal_entries","stock_movements","inventory_balances","idempotency_records","party_ledger_entries"] {
@@ -70,9 +82,9 @@ async fn purchase_posts_once_even_with_concurrent_retries(pool: PgPool) {
     ).bind(p.company).bind(p.supplier).fetch_one(&pool).await.unwrap();
     assert_eq!(balance,p.cost_rial);
     let mut altered = p.clone(); altered.cost_rial += 1;
-    assert!(matches!(post_purchase(&pool,&altered).await,Err(PurchaseError::Conflict)));
+    assert!(matches!(post_with_actor(&pool,&altered).await,Err(PurchaseError::Conflict)));
     sqlx::query("UPDATE fiscal_periods SET closed=true WHERE company_id=$1").bind(p.company).execute(&pool).await.unwrap();
-    assert_eq!(post_purchase(&pool,&p).await.unwrap(),id);
+    assert_eq!(post_with_actor(&pool,&p).await.unwrap(),id);
 }
 
 #[sqlx::test(migrations="./migrations")]
@@ -80,14 +92,14 @@ async fn failure_at_final_receipt_insert_rolls_back_everything_and_retry_succeed
     let p = fixture(&pool).await;
     sqlx::query("CREATE FUNCTION fail_purchase() RETURNS trigger AS $$ BEGIN RAISE EXCEPTION 'synthetic receipt failure'; END; $$ LANGUAGE plpgsql").execute(&pool).await.unwrap();
     sqlx::query("CREATE TRIGGER fail_purchase_insert BEFORE INSERT ON purchase_receipts FOR EACH ROW EXECUTE FUNCTION fail_purchase()").execute(&pool).await.unwrap();
-    assert!(post_purchase(&pool,&p).await.is_err());
+    assert!(post_with_actor(&pool,&p).await.is_err());
     for table in ["purchase_receipts","journal_entries","journal_lines","stock_movements","inventory_balances","idempotency_records","purchase_receipt_account_snapshots"] {
         assert_eq!(count(&pool,p.company,table).await,0, "{table}");
     }
     let next: i64 = sqlx::query_scalar("SELECT next_number FROM company_document_sequences WHERE company_id=$1").bind(p.company).fetch_one(&pool).await.unwrap();
     assert_eq!(next,1);
     sqlx::query("DROP TRIGGER fail_purchase_insert ON purchase_receipts").execute(&pool).await.unwrap();
-    post_purchase(&pool,&p).await.unwrap();
+    post_with_actor(&pool,&p).await.unwrap();
     assert_eq!(count(&pool,p.company,"purchase_receipts").await,1);
 }
 
@@ -95,11 +107,42 @@ async fn failure_at_final_receipt_insert_rolls_back_everything_and_retry_succeed
 async fn rejects_inactive_supplier_and_foreign_accounts_without_stock_effect(pool: PgPool) {
     let mut p = fixture(&pool).await;
     sqlx::query("UPDATE contacts SET is_active=false WHERE company_id=$1 AND id=$2").bind(p.company).bind(p.supplier).execute(&pool).await.unwrap();
-    assert!(matches!(post_purchase(&pool,&p).await,Err(PurchaseError::Supplier)));
+    assert!(matches!(post_with_actor(&pool,&p).await,Err(PurchaseError::Supplier)));
     sqlx::query("UPDATE contacts SET is_active=true WHERE company_id=$1 AND id=$2").bind(p.company).bind(p.supplier).execute(&pool).await.unwrap();
     let other = fixture(&pool).await;
     p.payable_account=other.payable_account;
-    assert!(matches!(post_purchase(&pool,&p).await,Err(PurchaseError::Journal)));
+    assert!(matches!(post_with_actor(&pool,&p).await,Err(PurchaseError::Journal)));
     assert_eq!(count(&pool,p.company,"stock_movements").await,0);
     assert_eq!(count(&pool,p.company,"idempotency_records").await,0);
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn actor_is_consistent_across_purchase_and_audit_and_replay_is_not_duplicated(pool: PgPool) {
+    let purchase=fixture(&pool).await;
+    let (actor, _)=common::actor_for_company(&pool,purchase.company,"accountant","purchases.post").await;
+    let journal=post_purchase(&pool,&actor,&purchase).await.unwrap();
+    let (retry_actor, _)=common::actor_for_company(&pool,purchase.company,"owner","purchases.post").await;
+    assert_eq!(post_purchase(&pool,&retry_actor,&purchase).await.unwrap(),journal);
+    for table in ["purchase_receipts","journal_entries","stock_movements","party_ledger_entries"] {
+        let stored: Vec<Uuid>=sqlx::query_scalar(&format!("SELECT actor_user_id FROM {table} WHERE company_id=$1"))
+            .bind(purchase.company).fetch_all(&pool).await.unwrap();
+        assert_eq!(stored,vec![actor.user_id()],"{table}");
+    }
+    let audit: Vec<Uuid>=sqlx::query_scalar("SELECT actor_user_id FROM host_security_audit_events WHERE company_id=$1 AND event_type LIKE 'financial.%'")
+        .bind(purchase.company).fetch_all(&pool).await.unwrap();
+    assert_eq!(audit.len(),4);
+    assert!(audit.iter().all(|id|*id==actor.user_id()));
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn revoked_or_wrong_company_actor_cannot_post_purchase(pool: PgPool) {
+    let purchase=fixture(&pool).await;
+    let other=fixture(&pool).await;
+    let (foreign, _)=common::actor_for_company(&pool,other.company,"owner","purchases.post").await;
+    assert!(matches!(post_purchase(&pool,&foreign,&purchase).await,Err(PurchaseError::Unauthorized)));
+    let (actor,token)=common::actor_for_company(&pool,purchase.company,"accountant","purchases.post").await;
+    factor_easypro_host::auth::revoke_session(&pool,&token,Uuid::new_v4()).await.unwrap();
+    assert!(matches!(post_purchase(&pool,&actor,&purchase).await,Err(PurchaseError::Unauthorized)));
+    assert_eq!(count(&pool,purchase.company,"journal_entries").await,0);
+    assert_eq!(count(&pool,purchase.company,"purchase_receipts").await,0);
 }

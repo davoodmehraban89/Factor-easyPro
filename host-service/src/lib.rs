@@ -10,7 +10,6 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use sha2::{Digest, Sha256};
 use sqlx::{postgres::PgPool, Row};
-use subtle::ConstantTimeEq;
 use uuid::Uuid;
 
 pub const API_VERSION: &str = "v1";
@@ -27,7 +26,6 @@ pub mod tax;
 #[derive(Clone)]
 pub struct AppState {
     pub pool: PgPool,
-    pub api_token: String,
 }
 
 pub fn router(state: AppState) -> Router {
@@ -102,16 +100,6 @@ fn api_error(status: StatusCode, code: &'static str, message: &'static str, retr
     ).into_response()
 }
 
-fn is_authorized(headers: &HeaderMap, expected: &str) -> bool {
-    let Some(value) = headers.get(AUTHORIZATION).and_then(|v| v.to_str().ok()) else {
-        return false;
-    };
-    let Some(provided) = value.strip_prefix("Bearer ") else {
-        return false;
-    };
-    provided.len() == expected.len() && bool::from(provided.as_bytes().ct_eq(expected.as_bytes()))
-}
-
 fn validate_request(request: &JournalEntryRequest) -> Result<(i64, i64), &'static str> {
     if request.description.trim().is_empty() || request.description.len() > 2000 {
         return Err("INVALID_DESCRIPTION");
@@ -146,9 +134,25 @@ async fn post_journal_entry(
     headers: HeaderMap,
     Json(request): Json<JournalEntryRequest>,
 ) -> Response {
-    if !is_authorized(&headers, &state.api_token) {
-        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHENTICATED", "اعتبار دسترسی معتبر نیست.", false);
-    }
+    let request_id = Uuid::new_v4();
+    let Some(bearer_token) = headers
+        .get(AUTHORIZATION)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.strip_prefix("Bearer "))
+    else {
+        return api_error(StatusCode::UNAUTHORIZED, "UNAUTHENTICATED", "اعتبار نشست معتبر نیست.", false);
+    };
+    let actor = match auth::authorize_session(
+        &state.pool, bearer_token, company_id, "journals.post", request_id,
+    ).await {
+        Ok(actor) => actor,
+        Err(auth::AuthError::Unauthenticated | auth::AuthError::InvalidCredentials) =>
+            return api_error(StatusCode::UNAUTHORIZED, "UNAUTHENTICATED", "اعتبار نشست معتبر نیست.", false),
+        Err(auth::AuthError::Forbidden) =>
+            return api_error(StatusCode::FORBIDDEN, "FORBIDDEN", "مجوز ثبت سند برای این شرکت وجود ندارد.", false),
+        Err(_) =>
+            return api_error(StatusCode::INTERNAL_SERVER_ERROR, "AUTHORIZATION_FAILED", "اعتبارسنجی دسترسی انجام نشد.", true),
+    };
 
     let Some(idempotency_key) = headers.get("idempotency-key").and_then(|v| v.to_str().ok()) else {
         return api_error(StatusCode::BAD_REQUEST, "IDEMPOTENCY_KEY_REQUIRED", "کلید جلوگیری از ثبت تکراری الزامی است.", false);
@@ -156,8 +160,8 @@ async fn post_journal_entry(
     if idempotency_key.is_empty() || idempotency_key.len() > 128 {
         return api_error(StatusCode::BAD_REQUEST, "INVALID_IDEMPOTENCY_KEY", "قالب کلید جلوگیری از ثبت تکراری معتبر نیست.", false);
     }
-    let (total_debit, total_credit) = match validate_request(&request) {
-        Ok(totals) => totals,
+    match validate_request(&request) {
+        Ok(_) => (),
         Err("JOURNAL_NOT_BALANCED") => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "JOURNAL_NOT_BALANCED", "جمع بدهکار و بستانکار باید برابر و بیشتر از صفر باشد.", false),
         Err("AMOUNT_OVERFLOW") => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "AMOUNT_OVERFLOW", "مجموع مبالغ از محدوده مجاز خارج است.", false),
         Err("INVALID_LINE_COUNT") => return api_error(StatusCode::UNPROCESSABLE_ENTITY, "INVALID_LINE_COUNT", "سند باید بین ۲ تا ۵۰۰ ردیف داشته باشد.", false),
@@ -172,7 +176,7 @@ async fn post_journal_entry(
     let request_hash = format!("{:x}", Sha256::digest(serialized));
 
     match create_journal_entry(
-        &state.pool, company_id, idempotency_key, &request_hash, &request, total_debit, total_credit,
+        &state.pool, &actor, company_id, idempotency_key, &request_hash, &request,
     ).await {
         Ok((result, replayed)) => {
             let status = if replayed { StatusCode::OK } else { StatusCode::CREATED };
@@ -180,6 +184,7 @@ async fn post_journal_entry(
             result.replayed = replayed;
             (status, Json(result)).into_response()
         }
+        Err(PersistError::Unauthorized) => api_error(StatusCode::FORBIDDEN, "FORBIDDEN", "مجوز ثبت سند برای این شرکت وجود ندارد.", false),
         Err(PersistError::CompanyMissing) => api_error(StatusCode::NOT_FOUND, "COMPANY_NOT_FOUND", "شرکت موردنظر وجود ندارد.", false),
         Err(PersistError::IdempotencyConflict) => api_error(StatusCode::CONFLICT, "IDEMPOTENCY_CONFLICT", "این کلید قبلاً با محتوای متفاوت استفاده شده است.", false),
         Err(PersistError::AccountScope) => api_error(StatusCode::UNPROCESSABLE_ENTITY, "ACCOUNT_SCOPE_MISMATCH", "یک یا چند حساب به شرکت انتخاب‌شده تعلق ندارد.", false),
@@ -191,6 +196,7 @@ async fn post_journal_entry(
 
 #[derive(Debug)]
 enum PersistError {
+    Unauthorized,
     CompanyMissing,
     IdempotencyConflict,
     AccountScope,
@@ -205,14 +211,15 @@ impl From<sqlx::Error> for PersistError {
 
 async fn create_journal_entry(
     pool: &PgPool,
+    actor: &auth::ActorContext,
     company_id: Uuid,
     idempotency_key: &str,
     request_hash: &str,
     request: &JournalEntryRequest,
-    _total_debit: i64,
-    _total_credit: i64,
 ) -> Result<(JournalEntryResponse, bool), PersistError> {
     let mut tx = pool.begin().await.map_err(PersistError::from)?;
+    auth::validate_actor_in_transaction(&mut tx, actor, company_id, "journals.post")
+        .await.map_err(|_| PersistError::Unauthorized)?;
     let company = sqlx::query("SELECT id FROM companies WHERE id = $1")
         .bind(company_id).fetch_optional(&mut *tx).await.map_err(PersistError::from)?;
     if company.is_none() { return Err(PersistError::CompanyMissing); }
@@ -242,7 +249,7 @@ async fn create_journal_entry(
         return Ok((response, true));
     }
 
-    let response = post_journal_in_transaction(&mut tx, company_id, request).await?;
+    let response = post_journal_in_transaction(&mut tx, actor, company_id, request).await?;
     let response_json = serde_json::to_value(&response).map_err(|_| PersistError::Storage)?;
     sqlx::query(
         "UPDATE idempotency_records SET response_json = $3 WHERE company_id = $1 AND idempotency_key = $2"
@@ -257,9 +264,15 @@ async fn create_journal_entry(
 // Shared posting primitive: the caller owns commit and rollback.
 async fn post_journal_in_transaction(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    actor: &auth::ActorContext,
     company_id: Uuid,
     request: &JournalEntryRequest,
 ) -> Result<JournalEntryResponse, PersistError> {
+    if !matches!(actor.permission(), "journals.post" | "purchases.post" | "sales.post") {
+        return Err(PersistError::Unauthorized);
+    }
+    auth::validate_actor_in_transaction(tx, actor, company_id, actor.permission())
+        .await.map_err(|_| PersistError::Unauthorized)?;
     let (total_debit, total_credit) = validate_request(request).map_err(|_| PersistError::Storage)?;
     let period: Option<Uuid> = sqlx::query_scalar("SELECT id FROM fiscal_periods WHERE company_id=$1 AND $2 BETWEEN starts_on AND ends_on AND NOT closed FOR SHARE")
         .bind(company_id).bind(request.business_date).fetch_optional(&mut **tx).await.map_err(PersistError::from)?;
@@ -287,9 +300,9 @@ async fn post_journal_in_transaction(
 
     let entry_id = Uuid::new_v4();
     sqlx::query(
-        "INSERT INTO journal_entries (id, company_id, document_number, business_date, description) VALUES ($1, $2, $3, $4, $5)"
+        "INSERT INTO journal_entries (id, company_id, document_number, business_date, description,actor_user_id) VALUES ($1, $2, $3, $4, $5,$6)"
     )
-    .bind(entry_id).bind(company_id).bind(number).bind(request.business_date).bind(request.description.trim())
+    .bind(entry_id).bind(company_id).bind(number).bind(request.business_date).bind(request.description.trim()).bind(actor.user_id())
     .execute(&mut **tx).await.map_err(PersistError::from)?;
 
     for line in &request.lines {
@@ -304,6 +317,11 @@ async fn post_journal_in_transaction(
     sqlx::query("UPDATE journal_entries SET sealed = TRUE WHERE company_id = $1 AND id = $2")
         .bind(company_id).bind(entry_id)
         .execute(&mut **tx).await.map_err(PersistError::from)?;
+    auth::record_financial_audit_event(
+        tx, actor, "financial.journal_posted", "journal_entry",
+        entry_id, Some(entry_id),
+        json!({"document_number":number,"business_date":request.business_date})
+    ).await.map_err(PersistError::from)?;
 
     Ok(JournalEntryResponse {
         journal_entry_id: entry_id,
@@ -422,12 +440,4 @@ mod tests {
         assert_eq!(validate_request(&valid_request()), Ok((125_000, 125_000)));
     }
 
-    #[test]
-    fn bearer_token_comparison_requires_exact_prefix_and_length() {
-        let mut headers = HeaderMap::new();
-        headers.insert(AUTHORIZATION, "Bearer a-very-long-test-token-with-at-least-32-bytes".parse().unwrap());
-        assert!(is_authorized(&headers, "a-very-long-test-token-with-at-least-32-bytes"));
-        headers.insert(AUTHORIZATION, "Basic a-very-long-test-token-with-at-least-32-bytes".parse().unwrap());
-        assert!(!is_authorized(&headers, "a-very-long-test-token-with-at-least-32-bytes"));
-    }
 }

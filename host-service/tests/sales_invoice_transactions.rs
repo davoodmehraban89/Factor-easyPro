@@ -1,3 +1,4 @@
+mod common;
 use factor_easypro_host::{
     domain::DomainError,
     inventory::{apply_stock_movement,InventoryError,StockDirection,StockMovementCommand},
@@ -12,6 +13,18 @@ struct Fixture {
     invoice: SalesInvoice,
     goods: Uuid,
     customer: Uuid,
+}
+
+
+async fn post_sales_with_actor(
+    pool: &PgPool,
+    invoice: &SalesInvoice,
+    tax_codes: &[String],
+) -> Result<factor_easypro_host::sales_invoice::SalesResult, SalesError> {
+    let (actor, _) = common::actor_for_company(
+        pool, invoice.company, "owner", "sales.post",
+    ).await;
+    post_sales_invoice_with_tax_policy(pool, &actor, invoice, tax_codes).await
 }
 
 async fn fixture(pool:&PgPool, opening_quantity:i64)->Fixture {
@@ -56,7 +69,8 @@ async fn fixture(pool:&PgPool, opening_quantity:i64)->Fixture {
          ($1,$3,'EXEMPT',1,'2026-01-01','2027-01-01',0,'exempt','Synthetic test exemption; not legal advice')"
     ).bind(company).bind(Uuid::new_v4()).bind(Uuid::new_v4()).execute(pool).await.unwrap();
 
-    apply_stock_movement(pool,StockMovementCommand {
+    let (stock_actor, _) = common::actor_for_company(pool,company,"owner","inventory.move").await;
+    apply_stock_movement(pool,&stock_actor,StockMovementCommand {
         company_id:company,
         warehouse_id:warehouse,
         product_id:goods,
@@ -100,11 +114,11 @@ fn tax_codes()->Vec<String>{
 #[sqlx::test(migrations="./migrations")]
 async fn mixed_credit_sale_reconciles_tax_cogs_journal_and_customer_ledger(pool:PgPool){
     let f=fixture(&pool,5_000).await;
-    let posted=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await.unwrap();
+    let posted=post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await.unwrap();
     assert_eq!(posted.total_rial,126_000);
     assert_eq!(posted.cogs_rial,24_000);
     assert_eq!(posted.number,1);
-    assert_eq!(post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await.unwrap(),posted);
+    assert_eq!(post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await.unwrap(),posted);
 
     let (total,cogs,sealed):(i64,i64,bool)=sqlx::query_as(
         "SELECT total_rial,cogs_total_rial,sealed FROM sales_invoices WHERE company_id=$1 AND id=$2"
@@ -157,7 +171,7 @@ async fn mixed_credit_sale_reconciles_tax_cogs_journal_and_customer_ledger(pool:
 
     let changed_codes=vec!["EXEMPT".to_string(),"STANDARD".to_string()];
     assert!(matches!(
-        post_sales_invoice_with_tax_policy(&pool,&f.invoice,&changed_codes).await,
+        post_sales_with_actor(&pool,&f.invoice,&changed_codes).await,
         Err(SalesError::Conflict)
     ));
     assert!(sqlx::query(
@@ -181,7 +195,7 @@ async fn mixed_credit_sale_reconciles_tax_cogs_journal_and_customer_ledger(pool:
 async fn insufficient_stock_rolls_back_sales_command_and_every_posting_side_effect(pool:PgPool){
     let mut f=fixture(&pool,5_000).await;
     f.invoice.lines[0].amounts.quantity_milli=6_000;
-    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
+    let result=post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await;
     assert!(matches!(
         result,
         Err(SalesError::Inventory(InventoryError::Domain(DomainError::InsufficientStock)))
@@ -226,7 +240,7 @@ async fn late_customer_ledger_failure_rolls_back_stock_journal_invoice_and_seque
     ).execute(&pool).await.unwrap();
 
     assert!(matches!(
-        post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await,
+        post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await,
         Err(SalesError::Database(_))
     ));
 
@@ -266,8 +280,8 @@ async fn concurrent_same_sale_retries_create_one_invoice_journal_and_stock_issue
     let f=fixture(&pool,5_000).await;
     let codes=tax_codes();
     let (a,b)=tokio::join!(
-        post_sales_invoice_with_tax_policy(&pool,&f.invoice,&codes),
-        post_sales_invoice_with_tax_policy(&pool,&f.invoice,&codes)
+        post_sales_with_actor(&pool,&f.invoice,&codes),
+        post_sales_with_actor(&pool,&f.invoice,&codes)
     );
     let posted=a.unwrap();
     assert_eq!(posted,b.unwrap());
@@ -309,7 +323,7 @@ async fn goods_and_service_revenue_may_share_one_control_account(pool:PgPool){
     ).bind(f.invoice.company).bind(goods_revenue)
      .execute(&pool).await.unwrap();
 
-    let posted=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await.unwrap();
+    let posted=post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await.unwrap();
     let revenue_credit:i64=sqlx::query_scalar(
         "SELECT sum(credit_rial)::bigint FROM journal_lines
          WHERE company_id=$1 AND journal_entry_id=$2 AND account_id=$3"
@@ -349,6 +363,11 @@ async fn assert_no_sale_effects(pool:&PgPool,f:&Fixture){
         "SELECT next_number FROM company_document_sequences WHERE company_id=$1"
     ).bind(f.invoice.company).fetch_one(pool).await.unwrap();
     assert_eq!(journal_number,1);
+    let audit_count:i64=sqlx::query_scalar(
+        "SELECT count(*) FROM host_security_audit_events WHERE company_id=$1 AND event_type LIKE 'financial.%'"
+    ).bind(f.invoice.company).fetch_one(pool).await.unwrap();
+    // Only the opening stock's audit event may survive a failed sale.
+    assert_eq!(audit_count,1);
 }
 
 #[sqlx::test(migrations="./migrations")]
@@ -373,8 +392,12 @@ async fn wrong_revenue_account_destination_is_rejected_by_deferred_reconciliatio
          FOR EACH ROW EXECUTE FUNCTION swap_sales_revenue_accounts()"
     ).execute(&pool).await.unwrap();
 
-    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
-    assert!(matches!(result,Err(SalesError::Database(_))));
+    let result=post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await;
+    match result {
+        Err(SalesError::Database(sqlx::Error::Database(error))) =>
+            assert!(error.message().contains("Sales account roles do not reconcile"), "{error}"),
+        other => panic!("expected sales account reconciliation failure, got {other:?}"),
+    }
     sqlx::query("DROP TRIGGER aa_swap_sales_revenue_accounts ON journal_lines")
         .execute(&pool).await.unwrap();
     sqlx::query("DROP FUNCTION swap_sales_revenue_accounts()")
@@ -397,7 +420,7 @@ async fn wrong_sales_stock_cost_is_rejected_and_everything_rolls_back(pool:PgPoo
          FOR EACH ROW EXECUTE FUNCTION corrupt_sales_stock_cost()"
     ).execute(&pool).await.unwrap();
 
-    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
+    let result=post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await;
     assert!(result.is_err(),"a stock movement cost that differs from the line COGS snapshot must be rejected");
     sqlx::query("DROP TRIGGER aa_corrupt_sales_stock_cost ON stock_movements")
         .execute(&pool).await.unwrap();
@@ -421,7 +444,7 @@ async fn wrong_sales_stock_quantity_is_rejected_and_everything_rolls_back(pool:P
          FOR EACH ROW EXECUTE FUNCTION corrupt_sales_stock_quantity()"
     ).execute(&pool).await.unwrap();
 
-    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
+    let result=post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await;
     assert!(result.is_err(),"a stock movement quantity that differs from the invoice line must be rejected");
     sqlx::query("DROP TRIGGER aa_corrupt_sales_stock_quantity ON stock_movements")
         .execute(&pool).await.unwrap();
@@ -445,8 +468,12 @@ async fn missing_customer_party_event_is_rejected_by_deferred_constraint(pool:Pg
          FOR EACH ROW EXECUTE FUNCTION suppress_sales_party_ledger()"
     ).execute(&pool).await.unwrap();
 
-    let result=post_sales_invoice_with_tax_policy(&pool,&f.invoice,&tax_codes()).await;
-    assert!(matches!(result,Err(SalesError::Database(_))));
+    let result=post_sales_with_actor(&pool,&f.invoice,&tax_codes()).await;
+    match result {
+        Err(SalesError::Database(sqlx::Error::Database(error))) =>
+            assert!(error.message().contains("Sales invoice must have exactly one customer ledger entry"), "{error}"),
+        other => panic!("expected missing customer ledger failure, got {other:?}"),
+    }
     sqlx::query("DROP TRIGGER zz_suppress_sales_party_ledger ON party_ledger_entries")
         .execute(&pool).await.unwrap();
     sqlx::query("DROP FUNCTION suppress_sales_party_ledger()")
@@ -468,8 +495,40 @@ async fn cross_company_customer_cannot_be_used_in_sales_invoice(pool:PgPool){
     let mut invalid=f.invoice.clone();
     invalid.customer=other_customer;
     assert!(matches!(
-        post_sales_invoice_with_tax_policy(&pool,&invalid,&tax_codes()).await,
+        post_sales_with_actor(&pool,&invalid,&tax_codes()).await,
         Err(SalesError::MasterData)
     ));
+    assert_no_sale_effects(&pool,&f).await;
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn sale_actor_is_consistent_across_all_financial_records_and_replay(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    let (actor,_)=common::actor_for_company(&pool,f.invoice.company,"cashier","sales.post").await;
+    let posted=post_sales_invoice_with_tax_policy(&pool,&actor,&f.invoice,&tax_codes()).await.unwrap();
+    let (retry,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","sales.post").await;
+    assert_eq!(post_sales_invoice_with_tax_policy(&pool,&retry,&f.invoice,&tax_codes()).await.unwrap(),posted);
+    for table in ["sales_invoices","journal_entries","party_ledger_entries"] {
+        let ids:Vec<Uuid>=sqlx::query_scalar(&format!("SELECT actor_user_id FROM {table} WHERE company_id=$1"))
+            .bind(f.invoice.company).fetch_all(&pool).await.unwrap();
+        assert_eq!(ids,vec![actor.user_id()],"{table}");
+    }
+    let stock_actor:Uuid=sqlx::query_scalar("SELECT actor_user_id FROM stock_movements WHERE company_id=$1 AND reference_type='sales_invoice'")
+        .bind(f.invoice.company).fetch_one(&pool).await.unwrap();
+    assert_eq!(stock_actor,actor.user_id());
+    let events:Vec<Uuid>=sqlx::query_scalar("SELECT actor_user_id FROM host_security_audit_events WHERE company_id=$1 AND event_type LIKE 'financial.%' AND actor_user_id=$2")
+        .bind(f.invoice.company).bind(actor.user_id()).fetch_all(&pool).await.unwrap();
+    assert_eq!(events.len(),4);
+    let count:i64=sqlx::query_scalar("SELECT count(*) FROM host_security_audit_events WHERE company_id=$1 AND event_type LIKE 'financial.%'")
+        .bind(f.invoice.company).fetch_one(&pool).await.unwrap();
+    assert_eq!(count,5);
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn stale_sales_session_cannot_create_financial_effects(pool:PgPool){
+    let f=fixture(&pool,5_000).await;
+    let (actor,token)=common::actor_for_company(&pool,f.invoice.company,"cashier","sales.post").await;
+    factor_easypro_host::auth::revoke_session(&pool,&token,Uuid::new_v4()).await.unwrap();
+    assert!(matches!(post_sales_invoice_with_tax_policy(&pool,&actor,&f.invoice,&tax_codes()).await,Err(SalesError::Unauthorized)));
     assert_no_sale_effects(&pool,&f).await;
 }
