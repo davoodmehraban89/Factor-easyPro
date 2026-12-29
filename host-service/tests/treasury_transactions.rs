@@ -278,3 +278,35 @@ async fn direct_projection_corruption_and_allocation_mutation_are_rejected(pool:
         .bind(p.company).execute(&pool).await.is_err());
     assert_eq!(balance(&pool,&p).await,60_000);
 }
+
+#[sqlx::test(migrations="./migrations")]
+async fn multi_source_payment_uses_each_historical_payable_and_replays_once(pool:PgPool){
+    let (mut p,first_payable)=supplier_command(&pool,40_000).await;
+    let second_payable=Uuid::new_v4();
+    sqlx::query("INSERT INTO accounts(company_id,id,code,name) VALUES($1,$2,'202','Other payable')")
+        .bind(p.company).bind(second_payable).execute(&pool).await.unwrap();
+    let (warehouse,product,inventory):(Uuid,Uuid,Uuid)=sqlx::query_as(
+        "SELECT r.warehouse_id,r.product_id,s.account_id FROM purchase_receipts r
+         JOIN purchase_receipt_account_snapshots s ON s.company_id=r.company_id AND s.receipt_id=r.id AND s.role='inventory'
+         WHERE r.company_id=$1")
+        .bind(p.company).fetch_one(&pool).await.unwrap();
+    let second=Purchase{company:p.company,id:Uuid::new_v4(),supplier:p.contact,warehouse,product,date:p.date,
+        quantity_milli:1000,cost_rial:50_000,inventory_account:inventory,payable_account:second_payable};
+    let (buyer,_)=common::actor_for_company(&pool,p.company,"accountant","purchases.post").await;
+    post_purchase(&pool,&buyer,&second).await.unwrap();
+    p.allocations.push(RequestedAllocation{source_ledger_id:original_ledger(&pool,p.company,second.id).await,amount_rial:30_000});
+    p.total_rial=70_000;
+    let (actor,_)=common::actor_for_company(&pool,p.company,"accountant","treasury.pay").await;
+    let (a,b)=tokio::join!(post_settlement(&pool,&actor,&p),post_settlement(&pool,&actor,&p));
+    let posted=a.unwrap();
+    assert_eq!(posted,b.unwrap());
+    let lines:Vec<(Uuid,i64,i64)>=sqlx::query_as("SELECT account_id,debit_rial,credit_rial FROM journal_lines WHERE company_id=$1 AND journal_entry_id=$2")
+        .bind(p.company).bind(posted.journal_id).fetch_all(&pool).await.unwrap();
+    assert_eq!(lines.len(),3);
+    assert!(lines.contains(&(first_payable,40_000,0)));
+    assert!(lines.contains(&(second_payable,30_000,0)));
+    assert!(lines.contains(&(p.liquidity_account,0,70_000)));
+    assert_eq!(balance(&pool,&p).await,80_000);
+    assert_eq!(count(&pool,p.company,"treasury_settlements").await,1);
+    assert_eq!(count(&pool,p.company,"treasury_settlement_allocations").await,2);
+}
