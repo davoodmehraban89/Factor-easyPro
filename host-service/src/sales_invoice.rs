@@ -303,8 +303,8 @@ pub async fn post_sales_invoice_with_tax_policy(
         "INSERT INTO sales_invoices(
             company_id,id,number,customer_id,customer_name,warehouse_id,business_date,
             journal_entry_id,subtotal_rial,discount_rial,net_rial,vat_rial,total_rial,
-            cogs_total_rial,tax_policy_mode
-         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'effective_dated')"
+            cogs_total_rial,tax_policy_mode,actor_user_id
+         ) VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,'effective_dated',$15)"
     )
     .bind(p.company).bind(p.id).bind(number).bind(p.customer).bind(customer_name)
     .bind(p.warehouse).bind(p.date).bind(journal.journal_entry_id)
