@@ -21,6 +21,7 @@ pub mod purchase;
 pub mod invoice_math;
 pub mod purchase_invoice;
 pub mod sales_invoice;
+pub mod settlement_math;
 pub mod tax;
 
 #[derive(Clone)]
