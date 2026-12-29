@@ -22,6 +22,7 @@ pub mod invoice_math;
 pub mod purchase_invoice;
 pub mod sales_invoice;
 pub mod settlement_math;
+pub mod treasury;
 pub mod tax;
 
 #[derive(Clone)]
@@ -269,7 +270,7 @@ async fn post_journal_in_transaction(
     company_id: Uuid,
     request: &JournalEntryRequest,
 ) -> Result<JournalEntryResponse, PersistError> {
-    if !matches!(actor.permission(), "journals.post" | "purchases.post" | "sales.post") {
+    if !matches!(actor.permission(), "journals.post" | "purchases.post" | "sales.post" | "treasury.receive" | "treasury.pay") {
         return Err(PersistError::Unauthorized);
     }
     auth::validate_actor_in_transaction(tx, actor, company_id, actor.permission())
