@@ -310,3 +310,39 @@ async fn multi_source_payment_uses_each_historical_payable_and_replays_once(pool
     assert_eq!(count(&pool,p.company,"treasury_settlements").await,1);
     assert_eq!(count(&pool,p.company,"treasury_settlement_allocations").await,2);
 }
+
+#[sqlx::test(migrations="./migrations")]
+async fn invalid_settlement_context_leaves_original_balance_intact(pool:PgPool){
+    let (p,_)=supplier_command(&pool,40_000).await;
+    let (foreign,_)=supplier_command(&pool,30_000).await;
+    let (actor,_)=common::actor_for_company(&pool,p.company,"accountant","treasury.pay").await;
+    let mut invalid=p.clone();
+    invalid.allocations[0].source_ledger_id=foreign.allocations[0].source_ledger_id;
+    assert!(matches!(post_settlement(&pool,&actor,&invalid).await,Err(SettlementError::Source)));
+
+    invalid=p.clone();
+    invalid.date=NaiveDate::from_ymd_opt(2026,12,25).unwrap();
+    assert!(matches!(post_settlement(&pool,&actor,&invalid).await,Err(SettlementError::Source)));
+
+    invalid=p.clone();
+    invalid.total_rial=39_999;
+    assert!(matches!(post_settlement(&pool,&actor,&invalid).await,Err(SettlementError::TotalMismatch)));
+
+    sqlx::query("UPDATE treasury_liquidity_accounts SET is_active=false WHERE company_id=$1 AND account_id=$2")
+        .bind(p.company).bind(p.liquidity_account).execute(&pool).await.unwrap();
+    assert!(matches!(post_settlement(&pool,&actor,&p).await,Err(SettlementError::Mapping)));
+    sqlx::query("UPDATE treasury_liquidity_accounts SET is_active=true WHERE company_id=$1 AND account_id=$2")
+        .bind(p.company).bind(p.liquidity_account).execute(&pool).await.unwrap();
+
+    sqlx::query("UPDATE fiscal_periods SET closed=true WHERE company_id=$1")
+        .bind(p.company).execute(&pool).await.unwrap();
+    assert!(matches!(post_settlement(&pool,&actor,&p).await,Err(SettlementError::Journal)));
+
+    for table in ["treasury_settlements","treasury_settlement_commands","treasury_settlement_allocations","treasury_source_totals"] {
+        assert_eq!(count(&pool,p.company,table).await,0,"{table}");
+    }
+    assert_eq!(count(&pool,p.company,"journal_entries").await,1);
+    assert_eq!(count(&pool,p.company,"party_ledger_entries").await,1);
+    assert_eq!(balance(&pool,&p).await,100_000);
+    assert_eq!(balance(&pool,&foreign).await,100_000);
+}
