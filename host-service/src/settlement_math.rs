@@ -1,4 +1,4 @@
-//! Pure allocated settlement arithmetic. Initial TDD scaffold: implementation pending.
+//! Deterministic allocated settlement arithmetic, in integer IRR.
 use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -22,9 +22,37 @@ pub enum SettlementMathError {
     OverAllocation,
     AmountOverflow,
 }
-pub fn calculate_settlement(_allocations: &[Allocation]) -> Result<SettlementAmounts, SettlementMathError> {
-    // Intentionally incomplete until the tests are observed failing.
-    Err(SettlementMathError::InvalidCount)
+pub fn calculate_settlement(allocations: &[Allocation]) -> Result<SettlementAmounts, SettlementMathError> {
+    use crate::domain::MAX_SAFE_INTEGER;
+    use std::collections::HashSet;
+    if !(1..=250).contains(&allocations.len()) {
+        return Err(SettlementMathError::InvalidCount);
+    }
+    let mut seen = HashSet::with_capacity(allocations.len());
+    let mut total_rial = 0_i64;
+    let mut remaining_rial = Vec::with_capacity(allocations.len());
+    for allocation in allocations {
+        if !seen.insert(allocation.source_id) {
+            return Err(SettlementMathError::DuplicateSource);
+        }
+        if !(1..=MAX_SAFE_INTEGER).contains(&allocation.original_rial)
+            || !(0..=allocation.original_rial).contains(&allocation.previously_settled_rial)
+        {
+            return Err(SettlementMathError::InvalidSourceBalance);
+        }
+        if !(1..=MAX_SAFE_INTEGER).contains(&allocation.requested_rial) {
+            return Err(SettlementMathError::InvalidAmount);
+        }
+        let outstanding = allocation.original_rial - allocation.previously_settled_rial;
+        if allocation.requested_rial > outstanding {
+            return Err(SettlementMathError::OverAllocation);
+        }
+        total_rial = total_rial.checked_add(allocation.requested_rial)
+            .filter(|value| *value <= MAX_SAFE_INTEGER)
+            .ok_or(SettlementMathError::AmountOverflow)?;
+        remaining_rial.push(outstanding - allocation.requested_rial);
+    }
+    Ok(SettlementAmounts { total_rial, remaining_rial })
 }
 
 #[cfg(test)]
