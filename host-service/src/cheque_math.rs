@@ -78,3 +78,36 @@ mod tests {
         assert!(plan(State::New,Action::Receive,MAX_SAFE_INTEGER).is_ok());
     }
 }
+
+/// Pure capacity check for a proposed allocation; callers must serialize all
+/// cash and cheque writers on the same durable source row. No database writes.
+pub fn available_capacity(face: i64, cash: i64, reserved: i64, cleared: i64) -> Result<i64, Error> {
+    if !(1..=MAX_SAFE_INTEGER).contains(&face) || [cash,reserved,cleared].iter().any(|&v| v < 0 || v > face) {
+        return Err(Error::InvalidAmount);
+    }
+    face.checked_sub(cash)
+        .and_then(|v| v.checked_sub(reserved))
+        .and_then(|v| v.checked_sub(cleared))
+        .filter(|&v| v >= 0)
+        .ok_or(Error::InvalidAmount)
+}
+
+#[cfg(test)]
+mod capacity_tests {
+    use super::*;
+    #[test]
+    fn cash_and_cheques_share_capacity() {
+        assert_eq!(available_capacity(100,40,30,0),Ok(30));
+        assert_eq!(available_capacity(100,40,0,30),Ok(30));
+        assert_eq!(available_capacity(100,40,0,0),Ok(60));
+        assert_eq!(available_capacity(100,40,61,0),Err(Error::InvalidAmount));
+        assert_eq!(available_capacity(100,40,30,31),Err(Error::InvalidAmount));
+    }
+    #[test]
+    fn capacity_boundaries() {
+        assert_eq!(available_capacity(MAX_SAFE_INTEGER,MAX_SAFE_INTEGER,0,0),Ok(0));
+        assert_eq!(available_capacity(MAX_SAFE_INTEGER,MAX_SAFE_INTEGER,MAX_SAFE_INTEGER,0),Err(Error::InvalidAmount));
+        assert_eq!(available_capacity(100,-1,0,0),Err(Error::InvalidAmount));
+        assert_eq!(available_capacity(0,0,0,0),Err(Error::InvalidAmount));
+    }
+}
