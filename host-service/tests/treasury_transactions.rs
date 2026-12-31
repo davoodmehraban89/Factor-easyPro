@@ -623,9 +623,8 @@ async fn cheque_reservation_uses_historical_receivable_after_mapping_change(pool
     ).bind(company).bind(f.invoice.id).fetch_one(&pool).await.unwrap();
 
     let replacement=Uuid::new_v4();
-    let replacement_code=format!("new_ar_cheque_{}",replacement.simple());
-    sqlx::query("INSERT INTO accounts(company_id,id,code,name) VALUES($1,$2,$3,'New AR for cheque')")
-        .bind(company).bind(replacement).bind(replacement_code).execute(&pool).await.unwrap();
+    sqlx::query("INSERT INTO accounts(company_id,id,code,name) VALUES($1,$2,'new_ar_chq','New AR for cheque')")
+        .bind(company).bind(replacement).execute(&pool).await.unwrap();
     sqlx::query("UPDATE sales_account_mappings SET account_id=$2 WHERE company_id=$1 AND role='receivable'")
         .bind(company).bind(replacement).execute(&pool).await.unwrap();
 
