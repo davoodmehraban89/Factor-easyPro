@@ -1,6 +1,7 @@
 mod common;
 use chrono::NaiveDate;
 use factor_easypro_host::{
+    cheque::{reserve_incoming_cheque_receivables,ChequeReservationCommand,ChequeReservationAllocation,ChequeReservationError,ChequeInstrumentIdentity,InstrumentKey},
     purchase::{post_purchase,Purchase},
     inventory::{apply_stock_movement,StockDirection,StockMovementCommand},
     invoice_math::InvoiceLineInput,
@@ -10,6 +11,19 @@ use factor_easypro_host::{
 };
 use sqlx::PgPool;
 use uuid::Uuid;
+
+const TEST_CHEQUE_KEY_V1: [u8;32] = [0x31;32];
+const TEST_CHEQUE_KEY_V2: [u8;32] = [0x52;32];
+fn test_keyring_v1() -> [InstrumentKey<'static>;1] {
+    [InstrumentKey{version:1,secret:&TEST_CHEQUE_KEY_V1}]
+}
+fn test_instrument(serial:&str) -> ChequeInstrumentIdentity {
+    ChequeInstrumentIdentity{
+        bank_code:" 01 ".into(),branch_code:" 002-01 ".into(),
+        serial_number:serial.into(),drawer_account_number:" 0012-3456-7890 ".into(),
+    }
+}
+
 
 async fn purchase_fixture(pool: &PgPool) -> Purchase {
     let p = Purchase {
@@ -345,4 +359,209 @@ async fn invalid_settlement_context_leaves_original_balance_intact(pool:PgPool){
     assert_eq!(count(&pool,p.company,"party_ledger_entries").await,1);
     assert_eq!(balance(&pool,&p).await,100_000);
     assert_eq!(balance(&pool,&foreign).await,100_000);
+}
+
+
+#[sqlx::test(migrations="./migrations")]
+async fn cash_settlement_respects_active_incoming_cheque_reservation(pool:PgPool){
+    let f=sale_fixture(&pool,5_000).await;
+    let (sales_actor,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","sales.post").await;
+    let posted=post_sales_invoice_with_tax_policy(&pool,&sales_actor,&f.invoice,&tax_codes()).await.unwrap();
+    let source=original_ledger(&pool,f.invoice.company,f.invoice.id).await;
+    let (cashier,_)=common::actor_for_company(&pool,f.invoice.company,"cashier","treasury.receive").await;
+    let cheque=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:60_000,instrument:test_instrument("CHQ-600001"),
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:60_000}],
+    };
+    let reserved=reserve_incoming_cheque_receivables(&pool,&cashier,&cheque,&test_keyring_v1()).await.unwrap();
+    assert!(!reserved.replayed);
+    assert_eq!(reserved.total_rial,60_000);
+
+    let cash=liquidity(&pool,f.invoice.company).await;
+    let payment=SettlementCommand{
+        company:f.invoice.company,id:Uuid::new_v4(),contact:f.customer,party_role:PartyRole::Customer,
+        liquidity_account:cash,date:f.invoice.date,total_rial:posted.total_rial-60_000,
+        allocations:vec![RequestedAllocation{source_ledger_id:source,amount_rial:posted.total_rial-60_000}],
+    };
+    post_settlement(&pool,&cashier,&payment).await.unwrap();
+    let mut excess=payment.clone();
+    excess.id=Uuid::new_v4();
+    excess.total_rial=1;
+    excess.allocations[0].amount_rial=1;
+    assert!(matches!(
+        post_settlement(&pool,&cashier,&excess).await,
+        Err(SettlementError::Amount(SettlementMathError::OverAllocation))
+    ));
+    let totals:(i64,i64,i64)=sqlx::query_as(
+        "SELECT settled_rial,cheque_reserved_rial,cheque_cleared_rial
+         FROM treasury_source_totals WHERE company_id=$1 AND source_ledger_id=$2"
+    ).bind(f.invoice.company).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(totals,(posted.total_rial-60_000,60_000,0));
+    assert_eq!(count(&pool,f.invoice.company,"incoming_cheque_reservations").await,1);
+    assert_eq!(count(&pool,f.invoice.company,"incoming_cheque_reservation_allocations").await,1);
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn concurrent_cash_and_cheque_writers_share_one_locked_capacity_row(pool:PgPool){
+    let f=sale_fixture(&pool,5_000).await;
+    let (sales_actor,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","sales.post").await;
+    let posted=post_sales_invoice_with_tax_policy(&pool,&sales_actor,&f.invoice,&tax_codes()).await.unwrap();
+    let source=original_ledger(&pool,f.invoice.company,f.invoice.id).await;
+    let (cash_actor,_)=common::actor_for_company(&pool,f.invoice.company,"cashier","treasury.receive").await;
+    let (cheque_actor,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","treasury.receive").await;
+    let cash=liquidity(&pool,f.invoice.company).await;
+    let cash_command=SettlementCommand{
+        company:f.invoice.company,id:Uuid::new_v4(),contact:f.customer,party_role:PartyRole::Customer,
+        liquidity_account:cash,date:f.invoice.date,total_rial:70_000,
+        allocations:vec![RequestedAllocation{source_ledger_id:source,amount_rial:70_000}],
+    };
+    let cheque_command=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:70_000,instrument:test_instrument("CHQ-700001"),
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:70_000}],
+    };
+    let keys=test_keyring_v1();
+    let (cash_result,cheque_result)=tokio::join!(
+        post_settlement(&pool,&cash_actor,&cash_command),
+        reserve_incoming_cheque_receivables(&pool,&cheque_actor,&cheque_command,&keys)
+    );
+    assert_ne!(cash_result.is_ok(),cheque_result.is_ok(),"{cash_result:?} {cheque_result:?}");
+    if let Err(error)=cash_result {
+        assert!(matches!(error,SettlementError::Amount(SettlementMathError::OverAllocation)),"{error:?}");
+    }
+    if let Err(error)=cheque_result {
+        assert!(matches!(error,ChequeReservationError::OverAllocation),"{error:?}");
+    }
+    let totals:(i64,i64,i64)=sqlx::query_as(
+        "SELECT settled_rial,cheque_reserved_rial,cheque_cleared_rial
+         FROM treasury_source_totals WHERE company_id=$1 AND source_ledger_id=$2"
+    ).bind(f.invoice.company).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(totals.0+totals.1+totals.2,70_000);
+    assert!(totals.0==70_000 && totals.1==0 || totals.0==0 && totals.1==70_000);
+    assert_eq!(posted.total_rial,126_000);
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn cheque_reservation_replay_is_idempotent_and_payload_conflict_is_rejected(pool:PgPool){
+    let f=sale_fixture(&pool,5_000).await;
+    let (sales_actor,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","sales.post").await;
+    post_sales_invoice_with_tax_policy(&pool,&sales_actor,&f.invoice,&tax_codes()).await.unwrap();
+    let source=original_ledger(&pool,f.invoice.company,f.invoice.id).await;
+    let (actor,_)=common::actor_for_company(&pool,f.invoice.company,"cashier","treasury.receive").await;
+    let command=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:50_000,instrument:test_instrument("CHQ-500001"),
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:50_000}],
+    };
+    let first=reserve_incoming_cheque_receivables(&pool,&actor,&command,&test_keyring_v1()).await.unwrap();
+    let replay=reserve_incoming_cheque_receivables(&pool,&actor,&command,&test_keyring_v1()).await.unwrap();
+    assert!(!first.replayed && replay.replayed);
+    assert_eq!(first.cheque_id,replay.cheque_id);
+    assert_eq!(first.total_rial,replay.total_rial);
+    let mut changed=command.clone();
+    changed.total_rial=50_001;
+    changed.allocations[0].amount_rial=50_001;
+    assert!(matches!(
+        reserve_incoming_cheque_receivables(&pool,&actor,&changed,&test_keyring_v1()).await,
+        Err(ChequeReservationError::Conflict)
+    ));
+    assert_eq!(count(&pool,f.invoice.company,"incoming_cheque_reservations").await,1);
+    assert_eq!(count(&pool,f.invoice.company,"incoming_cheque_reservation_allocations").await,1);
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn cheque_reservation_audit_failure_rolls_back_header_allocations_and_capacity(pool:PgPool){
+    let f=sale_fixture(&pool,5_000).await;
+    let (sales_actor,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","sales.post").await;
+    post_sales_invoice_with_tax_policy(&pool,&sales_actor,&f.invoice,&tax_codes()).await.unwrap();
+    let source=original_ledger(&pool,f.invoice.company,f.invoice.id).await;
+    let (actor,_)=common::actor_for_company(&pool,f.invoice.company,"cashier","treasury.receive").await;
+    sqlx::query("CREATE FUNCTION fail_cheque_reservation_audit() RETURNS trigger AS $$
+        BEGIN IF NEW.event_type='treasury.cheque_reserved' THEN RAISE EXCEPTION 'synthetic cheque audit failure'; END IF;
+        RETURN NEW; END; $$ LANGUAGE plpgsql").execute(&pool).await.unwrap();
+    sqlx::query("CREATE TRIGGER zz_fail_cheque_reservation_audit BEFORE INSERT ON host_security_audit_events
+        FOR EACH ROW EXECUTE FUNCTION fail_cheque_reservation_audit()").execute(&pool).await.unwrap();
+    let command=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:50_000,instrument:test_instrument("CHQ-500001"),
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:50_000}],
+    };
+    match reserve_incoming_cheque_receivables(&pool,&actor,&command,&test_keyring_v1()).await {
+        Err(ChequeReservationError::Database(sqlx::Error::Database(error))) =>
+            assert!(error.message().contains("synthetic cheque audit failure"),"{error}"),
+        other => panic!("expected audit failure rollback: {other:?}"),
+    }
+    assert_eq!(count(&pool,f.invoice.company,"incoming_cheque_reservations").await,0);
+    assert_eq!(count(&pool,f.invoice.company,"incoming_cheque_reservation_allocations").await,0);
+    assert_eq!(count(&pool,f.invoice.company,"treasury_source_totals").await,0);
+    sqlx::query("DROP TRIGGER zz_fail_cheque_reservation_audit ON host_security_audit_events").execute(&pool).await.unwrap();
+    sqlx::query("DROP FUNCTION fail_cheque_reservation_audit()").execute(&pool).await.unwrap();
+    reserve_incoming_cheque_receivables(&pool,&actor,&command,&test_keyring_v1()).await.unwrap();
+    let totals:(i64,i64,i64)=sqlx::query_as(
+        "SELECT settled_rial,cheque_reserved_rial,cheque_cleared_rial
+         FROM treasury_source_totals WHERE company_id=$1 AND source_ledger_id=$2"
+    ).bind(f.invoice.company).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(totals,(0,50_000,0));
+}
+
+
+#[sqlx::test(migrations="./migrations")]
+async fn instrument_hmac_normalization_and_retained_key_versions_prevent_duplicates(pool:PgPool){
+    let f=sale_fixture(&pool,5_000).await;
+    let (sales_actor,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","sales.post").await;
+    post_sales_invoice_with_tax_policy(&pool,&sales_actor,&f.invoice,&tax_codes()).await.unwrap();
+    let source=original_ledger(&pool,f.invoice.company,f.invoice.id).await;
+    let (actor,_)=common::actor_for_company(&pool,f.invoice.company,"cashier","treasury.receive").await;
+    let first=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:40_000,
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:40_000}],
+        instrument:test_instrument("chq-40-0001"),
+    };
+    let keys_v1=test_keyring_v1();
+    reserve_incoming_cheque_receivables(&pool,&actor,&first,&keys_v1).await.unwrap();
+
+    let rotated_keys=[
+        InstrumentKey{version:1,secret:&TEST_CHEQUE_KEY_V1},
+        InstrumentKey{version:2,secret:&TEST_CHEQUE_KEY_V2},
+    ];
+    let duplicate=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:30_000,
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:30_000}],
+        instrument:ChequeInstrumentIdentity{
+            bank_code:"01".into(),branch_code:"00201".into(),
+            serial_number:"CHQ400001".into(),drawer_account_number:"001234567890".into(),
+        },
+    };
+    assert!(matches!(
+        reserve_incoming_cheque_receivables(&pool,&actor,&duplicate,&rotated_keys).await,
+        Err(ChequeReservationError::InstrumentDuplicate)
+    ));
+    let versions:Vec<i32>=sqlx::query_scalar(
+        "SELECT key_version FROM incoming_cheque_instrument_fingerprints
+         WHERE company_id=$1 AND cheque_id=$2 ORDER BY key_version"
+    ).bind(f.invoice.company).bind(first.cheque_id).fetch_all(&pool).await.unwrap();
+    assert_eq!(versions,vec![1]);
+}
+
+#[sqlx::test(migrations="./migrations")]
+async fn idempotent_replay_survives_keyring_rotation_when_old_key_is_retained(pool:PgPool){
+    let f=sale_fixture(&pool,5_000).await;
+    let (sales_actor,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","sales.post").await;
+    post_sales_invoice_with_tax_policy(&pool,&sales_actor,&f.invoice,&tax_codes()).await.unwrap();
+    let source=original_ledger(&pool,f.invoice.company,f.invoice.id).await;
+    let (actor,_)=common::actor_for_company(&pool,f.invoice.company,"cashier","treasury.receive").await;
+    let command=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:20_000,
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:20_000}],
+        instrument:test_instrument("CHQ-200001"),
+    };
+    let keys_v1=test_keyring_v1();
+    reserve_incoming_cheque_receivables(&pool,&actor,&command,&keys_v1).await.unwrap();
+    let rotated=[InstrumentKey{version:1,secret:&TEST_CHEQUE_KEY_V1},InstrumentKey{version:2,secret:&TEST_CHEQUE_KEY_V2}];
+    let replay=reserve_incoming_cheque_receivables(&pool,&actor,&command,&rotated).await.unwrap();
+    assert!(replay.replayed);
 }

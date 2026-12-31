@@ -125,8 +125,8 @@ pub async fn post_settlement(
             return Err(SettlementError::Source);
         }
         let face:i64=if matches!(p.party_role,PartyRole::Customer){row.try_get("debit_rial")?}else{row.try_get("credit_rial")?};
-        let previous:Option<i64>=sqlx::query_scalar("SELECT settled_rial FROM treasury_source_totals
-            WHERE company_id=$1 AND source_ledger_id=$2 FOR UPDATE")
+        let previous:Option<i64>=sqlx::query_scalar("SELECT settled_rial+cheque_reserved_rial+cheque_cleared_rial
+            FROM treasury_source_totals WHERE company_id=$1 AND source_ledger_id=$2 FOR UPDATE")
             .bind(p.company).bind(id).fetch_optional(&mut *tx).await?;
         let control:Uuid=sqlx::query_scalar("SELECT treasury_source_control_account($1,$2)")
             .bind(p.company).bind(id).fetch_one(&mut *tx).await?;
