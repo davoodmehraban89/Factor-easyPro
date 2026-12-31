@@ -1,8 +1,26 @@
 -- Shared customer receivable capacity for cash settlements and incoming-cheque reservations.
 -- This migration implements the reservation layer only. It deliberately adds no cheque posting,
 -- instrument identity, state transition, HTTP route or user interface.
-ALTER TABLE treasury_source_totals
-    DROP CONSTRAINT treasury_source_totals_settled_rial_check;
+DO $
+DECLARE
+    k RECORD;
+    dropped_count INT:=0;
+BEGIN
+    -- Do not assume PostgreSQL's generated name for the inline column CHECK.
+    FOR k IN
+        SELECT conname FROM pg_constraint
+        WHERE conrelid='treasury_source_totals'::regclass
+          AND contype='c' AND pg_get_constraintdef(oid) ILIKE '%settled_rial%'
+    LOOP
+        EXECUTE format('ALTER TABLE treasury_source_totals DROP CONSTRAINT %I',k.conname);
+        dropped_count:=dropped_count+1;
+    END LOOP;
+    IF dropped_count<>1 THEN
+        RAISE EXCEPTION 'Expected one existing settled_rial check, found %',dropped_count;
+    END IF;
+END;
+$;
+
 ALTER TABLE treasury_source_totals
     ADD COLUMN cheque_reserved_rial BIGINT NOT NULL DEFAULT 0,
     ADD COLUMN cheque_cleared_rial BIGINT NOT NULL DEFAULT 0,
