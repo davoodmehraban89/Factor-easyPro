@@ -6,6 +6,7 @@ on:
       - feat/issue-203-sales-party-subledger
       - feat/issue-208-host-identity-auth
       - feat/issue-210-financial-actor-attribution
+      - docs/issue-210-independent-acceptance-matrix
   workflow_dispatch:
 permissions:
   contents: read
