@@ -28,7 +28,7 @@ Cash and cheque writers must lock the same immutable party_ledger_entries source
 
 ## Identity and instrument uniqueness
 
-Store a normalized, non-reversible instrument fingerprint (SHA-256 of a canonical bank/branch/serial/drawer-account tuple) for uniqueness within a company. Do not log full drawer account numbers. Store only a masked display value if required. Instrument identity, customer, issue date, due date, face value, historical receivable account allocations and initial actor are immutable after receive.
+Store a normalized instrument fingerprint using HMAC-SHA-256 over a canonical bank/branch/serial/drawer-account tuple, with a versioned secret held in protected Host configuration. A plain unsalted hash is insufficient because cheque identifiers and account numbers have limited search spaces. Never log the canonical tuple or full drawer account number; retain only a masked display value if required. The HMAC key version and restore/rotation procedure must be documented, and the protected key material must be recoverable during disaster recovery without exposing it in database dumps. Instrument identity, customer, issue date, due date, face value, historical receivable account allocations and initial actor are immutable after receive.
 
 ## State transitions
 
