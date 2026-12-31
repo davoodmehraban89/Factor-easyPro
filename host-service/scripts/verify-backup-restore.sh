@@ -106,6 +106,10 @@ COMMIT;
 SQL
 pg_dump --format=custom --no-owner --no-acl "$src" > "$tmp/backup.dump"
 pg_restore --exit-on-error --single-transaction --no-owner --no-acl --dbname="$dst" "$tmp/backup.dump"
+if [[ "$(psql "$dst" -X -At -v ON_ERROR_STOP=1 -c 'SELECT count(*) FROM incoming_cheque_reservations')" != "1" ]]; then
+  echo "cheque reservation missing after restore" >&2
+  exit 1
+fi
 for table in companies fiscal_periods accounts journal_entries journal_lines company_document_sequences idempotency_records host_users host_roles host_permissions host_role_permissions company_memberships host_sessions host_security_audit_events contacts warehouses products inventory_balances stock_movements purchase_receipts purchase_receipt_account_snapshots party_ledger_entries treasury_liquidity_accounts treasury_settlements treasury_settlement_commands treasury_settlement_allocations treasury_source_totals; do
   for side in src dst; do
     psql "${!side}" -X -At -v ON_ERROR_STOP=1 -c "SELECT row_to_json(t)::text FROM $table t ORDER BY row_to_json(t)::text" > "$tmp/$side-$table"
