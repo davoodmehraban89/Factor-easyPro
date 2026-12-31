@@ -565,3 +565,46 @@ async fn idempotent_replay_survives_keyring_rotation_when_old_key_is_retained(po
     let replay=reserve_incoming_cheque_receivables(&pool,&actor,&command,&rotated).await.unwrap();
     assert!(replay.replayed);
 }
+
+
+#[sqlx::test(migrations="./migrations")]
+async fn missing_persisted_key_version_fails_closed_before_reserving_duplicate_instrument(pool:PgPool){
+    let f=sale_fixture(&pool,5_000).await;
+    let (sales_actor,_)=common::actor_for_company(&pool,f.invoice.company,"accountant","sales.post").await;
+    post_sales_invoice_with_tax_policy(&pool,&sales_actor,&f.invoice,&tax_codes()).await.unwrap();
+    let source=original_ledger(&pool,f.invoice.company,f.invoice.id).await;
+    let (actor,_)=common::actor_for_company(&pool,f.invoice.company,"cashier","treasury.receive").await;
+
+    let first=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:20_000,
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:20_000}],
+        instrument:test_instrument("CHQ-200001"),
+    };
+    reserve_incoming_cheque_receivables(&pool,&actor,&first,&test_keyring_v1()).await.unwrap();
+
+    // Simulate a rotated/incomplete runtime that has only v2 while v1 fingerprints remain stored.
+    let keyring_v2=[InstrumentKey{version:2,secret:&TEST_CHEQUE_KEY_V2}];
+    let duplicate=ChequeReservationCommand{
+        company:f.invoice.company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),
+        contact:f.customer,date:f.invoice.date,total_rial:20_000,
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:20_000}],
+        instrument:test_instrument("CHQ-200001"),
+    };
+    assert!(matches!(
+        reserve_incoming_cheque_receivables(&pool,&actor,&duplicate,&keyring_v2).await,
+        Err(ChequeReservationError::InvalidKeyring)
+    ));
+    assert_eq!(count(&pool,f.invoice.company,"incoming_cheque_reservations").await,1);
+    assert_eq!(count(&pool,f.invoice.company,"incoming_cheque_reservation_allocations").await,1);
+    let totals:(i64,i64,i64)=sqlx::query_as(
+        "SELECT settled_rial,cheque_reserved_rial,cheque_cleared_rial
+         FROM treasury_source_totals WHERE company_id=$1 AND source_ledger_id=$2"
+    ).bind(f.invoice.company).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(totals,(0,20_000,0));
+    let versions:Vec<i32>=sqlx::query_scalar(
+        "SELECT key_version FROM incoming_cheque_instrument_fingerprints
+         WHERE company_id=$1 ORDER BY key_version"
+    ).bind(f.invoice.company).fetch_all(&pool).await.unwrap();
+    assert_eq!(versions,vec![1]);
+}
