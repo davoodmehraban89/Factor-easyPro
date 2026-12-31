@@ -608,3 +608,53 @@ async fn missing_persisted_key_version_fails_closed_before_reserving_duplicate_i
     ).bind(f.invoice.company).fetch_all(&pool).await.unwrap();
     assert_eq!(versions,vec![1]);
 }
+
+
+#[sqlx::test(migrations="./migrations")]
+async fn cheque_reservation_uses_historical_receivable_after_mapping_change(pool:PgPool){
+    let f=sale_fixture(&pool,5_000).await;
+    let company=f.invoice.company;
+    let (sales_actor,_)=common::actor_for_company(&pool,company,"accountant","sales.post").await;
+    let posted=post_sales_invoice_with_tax_policy(&pool,&sales_actor,&f.invoice,&tax_codes()).await.unwrap();
+    assert_eq!(posted.total_rial,126_000);
+    let historic:Uuid=sqlx::query_scalar(
+        "SELECT account_id FROM sales_invoice_account_snapshots
+         WHERE company_id=$1 AND invoice_id=$2 AND role='receivable'"
+    ).bind(company).bind(f.invoice.id).fetch_one(&pool).await.unwrap();
+
+    let replacement=Uuid::new_v4();
+    sqlx::query("INSERT INTO accounts(company_id,id,code,name) VALUES($1,$2,'new_ar_chq','New AR for cheque')")
+        .bind(company).bind(replacement).execute(&pool).await.unwrap();
+    sqlx::query("UPDATE sales_account_mappings SET account_id=$2 WHERE company_id=$1 AND role='receivable'")
+        .bind(company).bind(replacement).execute(&pool).await.unwrap();
+
+    let source=original_ledger(&pool,company,f.invoice.id).await;
+    let (actor,_)=common::actor_for_company(&pool,company,"cashier","treasury.receive").await;
+    let command=ChequeReservationCommand{
+        company,cheque_id:Uuid::new_v4(),command_id:Uuid::new_v4(),contact:f.customer,
+        date:f.invoice.date,total_rial:26_000,
+        allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:26_000}],
+        instrument:test_instrument("CHQ-HIST-001"),
+    };
+    reserve_incoming_cheque_receivables(&pool,&actor,&command,&test_keyring_v1()).await.unwrap();
+
+    let actual:Uuid=sqlx::query_scalar(
+        "SELECT control_account_id FROM incoming_cheque_reservation_allocations
+         WHERE company_id=$1 AND cheque_id=$2"
+    ).bind(company).bind(command.cheque_id).fetch_one(&pool).await.unwrap();
+    assert_eq!(actual,historic);
+    assert_ne!(actual,replacement);
+    let current_mapping:Uuid=sqlx::query_scalar(
+        "SELECT account_id FROM sales_account_mappings WHERE company_id=$1 AND role='receivable'"
+    ).bind(company).fetch_one(&pool).await.unwrap();
+    assert_eq!(current_mapping,replacement);
+
+    let totals:(i64,i64,i64,i64)=sqlx::query_as(
+        "SELECT face_rial,settled_rial,cheque_reserved_rial,cheque_cleared_rial
+         FROM treasury_source_totals WHERE company_id=$1 AND source_ledger_id=$2"
+    ).bind(company).bind(source).fetch_one(&pool).await.unwrap();
+    assert_eq!(totals,(126_000,0,26_000,0));
+    let journals:i64=sqlx::query_scalar("SELECT count(*) FROM journal_entries WHERE company_id=$1")
+        .bind(company).fetch_one(&pool).await.unwrap();
+    assert_eq!(journals,1,"reservation must not create a cheque journal");
+}

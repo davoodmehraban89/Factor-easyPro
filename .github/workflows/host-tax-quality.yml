@@ -11,6 +11,7 @@ on:
       - test/issue-214-cheque-backup-restore
       - fix/issue-214-keyring-coverage
       - feat/issue-214-cheque-lifecycle-state-machine
+      - test/issue-214-cheque-historical-receivable
   workflow_dispatch:
 permissions:
   contents: read
