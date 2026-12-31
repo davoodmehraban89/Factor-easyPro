@@ -8,6 +8,7 @@ on:
       - feat/issue-210-financial-actor-attribution
       - feat/issue-212-host-treasury-settlements
       - feat/issue-214-incoming-cheques
+      - test/issue-214-cheque-backup-restore
   workflow_dispatch:
 permissions:
   contents: read
