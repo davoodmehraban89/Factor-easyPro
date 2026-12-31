@@ -2,17 +2,55 @@
 
 > **نقطه ورود ثابت به پروژه** برای هر چت، توسعه‌دهنده یا اجرای جدید. ابتدا این فایل و سپس اسناد لینک‌شده را بخوانید. این فایل «وضعیت» است، نه سند قابلیت‌های اثبات‌نشده.
 
-**تاریخ بازبینی سند مرجع:** 2026-11-11  
+**تاریخ بازبینی سند مرجع:** 2026-12-31  
 **کتابچه اجرایی اجباری ده‌فازی:** [docs/FINORA_MASTER_EXECUTION_PLAYBOOK_FA.md](docs/FINORA_MASTER_EXECUTION_PLAYBOOK_FA.md) — نقشه کلان، ترتیب اولویت، گیت‌های پذیرش و قرارداد ثبت پیشرفت.  
 **قاعده شروع توسعه:** ابتدا کتابچه ده‌فازی، سپس همین فایل وضعیت، سپس Issue/ADR/PR مرتبط را بخوانید. این فایل همچنان تنها مرجع وضعیت زنده و شواهد انجام کار است.  
 **یادداشت سازگاری:** نقشه ده‌فازی، ساختار کلان را تعریف می‌کند؛ فازهای A/B/C و Issueهای موجود در ادامه این فایل و اسناد مرتبط، خردکارهای اجرایی و تاریخچه قبلی را حفظ می‌کنند و حذف یا جایگزین نمی‌شوند.  
 
-**آخرین بازبینی وضعیت تاریخی ثبت‌شده در این فایل:** 2026-10-16؛ پیش از شروع هر کار، Releases، main، Issueها و PRها را دوباره بررسی کنید.  
+**آخرین بازبینی زنده:** 2026-12-31؛ تاریخچه زیر تا 2026-10-19 تاریخی است و وضعیت P0 فعلی در بخش «وضعیت زنده» ثبت شده است.  
 **شاخه مرجع:** `main` در [davoodmehraban89/Factor-easyPro](https://github.com/davoodmehraban89/Factor-easyPro)  
 **آخرین نسخه منتشرشده و تأییدشده در Releases:** [v2.0.3](https://github.com/davoodmehraban89/Factor-easyPro/releases/tag/v2.0.3)  
 **هدف محصول مصوب:** رقیب گسترده‌تر هلو، با هسته مالی و انبار مستقل و ماژولار؛ بدون کپی کد/ظاهر اختصاصی رقیب.  
 **روش اجرا:** فقط GitHub، PR، GitHub Actions و Releases؛ Remote Desktop پیش‌نیاز نیست.  
-**وضعیت فعلی:** برنامه‌ریزی توسعه پس از 2.0.3؛ فازهای A، B و C به‌عنوان قابلیت اجرایی **تکمیل نشده‌اند**.
+**وضعیت فعلی:** Issue #203 / فاز F1 P0 برای Host/Client و هسته رابطه‌ای در حال توسعه است؛ زنجیره PRهای Host همگی Draft و ادغام‌نشده‌اند. فازهای A، B و C و Release جدید **پذیرفته/تکمیل نشده‌اند**.
+
+
+## وضعیت زنده و زنجیره Host/PostgreSQL — 2026-12-31
+
+**مرجع زنده:** `main` روی `e4f9b020f50ba617db7f4a9fdd5eadc8fb6f0fa2` است؛ هیچ‌یک از PRهای زیر در `main` ادغام نشده‌اند. آخرین Release عمومی همچنان `v2.0.3` است.
+
+### Issueهای فعال
+| Issue | موضوع | وضعیت |
+|---|---|---|
+| [#203](https://github.com/davoodmehraban89/Factor-easyPro/issues/203) | معماری Host/Client و هسته رابطه‌ای چندکاربره | Open |
+| [#210](https://github.com/davoodmehraban89/Factor-easyPro/issues/210) | انتساب actor احراز‌شده به ثبت‌های مالی | Open |
+| [#214](https://github.com/davoodmehraban89/Factor-easyPro/issues/214) | چرخه چک دریافتی و تخصیص مطالبات مشتری | Open |
+
+### زنجیره PRهای فعال و شواهد exact-SHA
+| PR | HEAD | CI واقعی | وضعیت / وابستگی |
+|---|---|---|---|
+| [#211](https://github.com/davoodmehraban89/Factor-easyPro/pull/211) | `27dddb21ccbd6bddf5bb50d7305af8a4c6937d2e` | [52494371157 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52494371157) | Draft؛ پایه #209 |
+| [#213](https://github.com/davoodmehraban89/Factor-easyPro/pull/213) | `8cc8e8905cdb116cc86c20b6665371b1dfe49126` | [52546334182 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52546334182) | Draft؛ پایه #211 |
+| [#215](https://github.com/davoodmehraban89/Factor-easyPro/pull/215) | `c7b9c943c1ee82c0928536b17a2e039f2761d098` | [52951842370 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52951842370) | Draft؛ پایه #213 |
+| [#216](https://github.com/davoodmehraban89/Factor-easyPro/pull/216) | `0d59088673df44cf1459233627c407948bfd1a55` | [52954954613 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52954954613) | Draft؛ پایه #215 |
+| [#217](https://github.com/davoodmehraban89/Factor-easyPro/pull/217) | `e43ba86639b63e1050538535a160c6d0460d7799` | [52956542613 — in progress](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52956542613)؛ کد `18c77afe101667e55b5c634476cd4b3eba3cf063` در [52955964136 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52955964136) | Draft؛ پایه #216 |
+
+**پیشرفت پیاده‌سازیِ آزموده‌شده، نه پذیرش محصول:**
+- #211: انتساب actor مالی و کنترل مجوز در مسیرهای Host؛ #210 هنوز باز است.
+- #213: قرارداد تخصیص دریافت/پرداخت خزانه و کنترل ظرفیت منبع.
+- #215: رزرو چک دریافتی و تخصیص مطالبات؛ این slice عمداً posting، وصول، برگشت و آزادسازی چرخه‌ای را پیاده نمی‌کند.
+- #216: fixture مصنوعی Backup/Restore برای رزرو، تخصیص، command/hash، مقدار ماسک‌شده، fingerprint نسخه‌دار، audit و projection؛ PostgreSQL 16/18 و Clippy موفق.
+- #217: fail-closed در صورت نبود هر key_version ذخیره‌شده برای همان شرکت؛ آزمون رگرسیون v1→v2 ابتدا روی PostgreSQL 16/18 شکست مورد انتظار داشت و سپس کد در SHA `18c77afe` با PostgreSQL 16/18، Host، Backup/Restore و Clippy موفق شد. HEAD فعلی `e43ba866` شامل به‌روزرسانی مستندات/وضعیت است و CI آن هنوز در حال اجراست.
+
+### محدودیت‌ها و گیت‌های باز
+- تمام PRهای بالا **Draft، باز و ادغام‌نشده** هستند؛ CI سبز به‌تنهایی به معنی `Accepted` یا اجازه انتشار نیست.
+- هیچ‌یک از این تغییرات به `main`، سیستم آرام/هلو، دیتابیس واقعی، سرویس پولی یا محیط عملیاتی دست نزده‌اند؛ داده‌های آزمون مصنوعی‌اند.
+- #214 هنوز reservation-only است: ثبت سند قطعی چک، انتقال/واگذاری، وصول، برگشت، آزادسازی رزرو، state machine و reversal کامل نشده‌اند؛ `cheque_cleared_rial` در این slice صفر می‌ماند.
+- loader تولیدی Keyring و انتخاب secret provider پیاده‌سازی نشده؛ backup/recovery واقعی secret store، آزمون بازیابی مستقل، سیاست نگهداشت/حذف fingerprintهای قدیمی و بازبینی امنیتی/مالی مستقل بازند. چون داده خام چک ذخیره نمی‌شود، fingerprintهای موجود از روی DB backup به‌تنهایی re-key نمی‌شوند.
+- فایل مستقل گزارش Deep Research در درخت GitHub و فایل‌های Project/Library پیدا نشد. این گام بر اساس Playbook، spec چک #214، threat model و شواهد CI پیش رفته است؛ اگر گزارش جداگانه مرجع الزام‌آور است، باید به مخزن یا Project پیوند/ضمیمه شود.
+
+**اقدام بعدی:** تکمیل CI exact-head برای #217؛ سپس تعریف مستقل و آزمون‌محور قرارداد state machine چک (واگذاری/وصول/برگشت/ابطال رزرو و اسناد حسابداری متناظر) در Draft جداگانه. هیچ posting یا migration جدیدی پیش از قرارداد مالی، آزمون rollback و review مستقل وارد مسیر production نمی‌شود.
+
 
 ## برنامه سه‌فازی و مالکیت اصلی
 
