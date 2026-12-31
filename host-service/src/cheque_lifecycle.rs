@@ -39,7 +39,18 @@ pub fn transition(
     from: IncomingChequeState,
     event: IncomingChequeEvent,
 ) -> Result<IncomingChequeState, InvalidChequeTransition> {
-    Err(InvalidChequeTransition { from, event })
+    match (from, event) {
+        (IncomingChequeState::Received, IncomingChequeEvent::Deposit) => {
+            Ok(IncomingChequeState::Deposited)
+        }
+        (IncomingChequeState::Deposited, IncomingChequeEvent::Clear) => {
+            Ok(IncomingChequeState::Cleared)
+        }
+        (IncomingChequeState::Deposited, IncomingChequeEvent::Bounce) => {
+            Ok(IncomingChequeState::Bounced)
+        }
+        _ => Err(InvalidChequeTransition { from, event }),
+    }
 }
 
 /// Derive the current state from an append-only event sequence; an empty log is Received.
