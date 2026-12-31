@@ -45,21 +45,34 @@ CREATE INDEX incoming_cheque_reservation_source_idx
     ON incoming_cheque_reservation_allocations(company_id,source_ledger_id);
 
 -- Keep the cash writer and cheque writer on the same row-level capacity lock.
-CREATE OR REPLACE FUNCTION guard_treasury_allocation() RETURNS trigger AS $$
+CREATE OR REPLACE FUNCTION guard_treasury_allocation() RETURNS trigger AS $
 DECLARE
+    h treasury_settlements%ROWTYPE;
     e party_ledger_entries%ROWTYPE;
     face BIGINT;
 BEGIN
+    SELECT * INTO STRICT h
+    FROM treasury_settlements
+    WHERE company_id=NEW.company_id AND id=NEW.settlement_id
+    FOR UPDATE;
+    IF h.sealed THEN
+        RAISE EXCEPTION 'Settlement is sealed' USING ERRCODE='55000';
+    END IF;
+
     SELECT * INTO STRICT e
     FROM party_ledger_entries
     WHERE company_id=NEW.company_id AND id=NEW.source_ledger_id
     FOR UPDATE;
-    IF e.source_type NOT IN ('sales_invoice','purchase_invoice','purchase_receipt') THEN
-        RAISE EXCEPTION 'Settlement source type is unsupported' USING ERRCODE='23514';
+    IF e.source_type NOT IN ('sales_invoice','purchase_invoice','purchase_receipt')
+       OR e.contact_id<>h.contact_id OR e.party_role<>h.party_role
+       OR e.business_date>h.business_date THEN
+        RAISE EXCEPTION 'Settlement source party, role or date mismatch' USING ERRCODE='23514';
     END IF;
-    IF NEW.control_account_id IS DISTINCT FROM treasury_source_control_account(NEW.company_id,NEW.source_ledger_id) THEN
+    IF NEW.control_account_id IS DISTINCT FROM treasury_source_control_account(NEW.company_id,NEW.source_ledger_id)
+       OR NEW.control_account_id=h.liquidity_account_id THEN
         RAISE EXCEPTION 'Settlement historical control account mismatch' USING ERRCODE='23514';
     END IF;
+
     face:=CASE WHEN e.party_role='customer' THEN e.debit_rial ELSE e.credit_rial END;
     INSERT INTO treasury_source_totals(
         company_id,source_ledger_id,face_rial,settled_rial,cheque_reserved_rial,cheque_cleared_rial
@@ -75,7 +88,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$$ LANGUAGE plpgsql;
+$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION guard_treasury_total_update() RETURNS trigger AS $$
 BEGIN
