@@ -37,7 +37,7 @@ pub struct ChequeReservationAllocation {
     pub amount_rial: i64,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Clone)]
 pub struct ChequeReservationCommand {
     pub company: Uuid,
     pub cheque_id: Uuid,
