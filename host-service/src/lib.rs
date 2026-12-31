@@ -25,6 +25,7 @@ pub mod settlement_math;
 pub mod treasury;
 pub mod cheque_math;
 pub mod cheque;
+pub mod cheque_lifecycle;
 pub mod tax;
 
 #[derive(Clone)]
