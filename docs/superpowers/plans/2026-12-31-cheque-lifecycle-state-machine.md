@@ -28,16 +28,26 @@
 - Modify: `host-service/src/lib.rs`
 - Modify: `.github/workflows/host-tax-quality.yml`
 
-- [ ] **Step 1: Add failing domain tests first.** Cover the three valid transitions, skipped stages, duplicate events, terminal states and deterministic replay.
-- [ ] **Step 2: Enable push CI for this branch** in the PostgreSQL 16/18 workflow.
-- [ ] **Step 3: Implement typed states/events and a pure transition/replay function.**
-- [ ] **Step 4: Run Host tests, PostgreSQL 16/18 and Clippy; confirm no SQL or migration changes.**
-- [ ] **Step 5: Open Draft PR #218 stacked on #217 and record exact SHA/Actions run.**
-- [ ] **Step 6: Update `PROJECT_STATUS.md` and Issue #214 with the state-machine boundary and remaining financial gates.**
+- [x] **Step 1: Add failing domain tests first.** Cover the three valid transitions, skipped stages, duplicate events, terminal states and deterministic replay.
+- [x] **Step 2: Enable push CI for this branch** in the PostgreSQL 16/18 workflow.
+- [x] **Step 3: Implement typed states/events and a pure transition/replay function.**
+- [x] **Step 4: Run Host tests, PostgreSQL 16/18 and Clippy; confirm no SQL or migration changes.**
+- [x] **Step 5: Open Draft PR #218 stacked on #217 and record exact SHA/Actions run.**
+- [x] **Step 6: Update `PROJECT_STATUS.md` and Issue #214 with the state-machine boundary and remaining financial gates.**
 
 ## Final Review
 
-- [ ] All valid transitions pass and invalid transitions fail.
-- [ ] No persistence, journal, HTTP, migration or treasury projection changes.
-- [ ] Reservation/keyring CI remains green.
-- [ ] Independent finance/security review remains an explicit gate before lifecycle persistence/posting.
+- [x] All valid transitions pass and invalid transitions fail.
+- [x] No persistence, journal, HTTP, migration or treasury projection changes.
+- [x] Reservation/keyring CI remains green.
+- [x] Independent finance/security review remains an explicit gate before lifecycle persistence/posting.
+
+
+## Verified Evidence
+
+- Draft PR: [#218](https://github.com/davoodmehraban89/Factor-easyPro/pull/218), stacked on [PR #217](https://github.com/davoodmehraban89/Factor-easyPro/pull/217).
+- Exact verified code SHA: `c500278a2d543e4f84c464d78889b558e57b758d`.
+- Exact GitHub Actions evidence: [run 52957734336](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52957734336) — success on `tax-math` (43 tests), PostgreSQL 16, PostgreSQL 18, full Host tests, cheque Backup/Restore and Clippy.
+- Expected RED: [run 52957550613](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52957550613) failed the valid transition/replay tests against the intentional stub; invalid-transition tests passed.
+- The implementation is a pure domain function; no SQL, migration, journal, treasury projection, reservation release, HTTP or UI was added.
+- Remaining gates: append-only event persistence and atomic financial posting/reversal; release of the original receivable reservation on bounce; independent financial/security review; protected production keyring loader/provider and external secret-store recovery; retention policy.
