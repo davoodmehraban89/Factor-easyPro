@@ -36,6 +36,7 @@
 | [#217](https://github.com/davoodmehraban89/Factor-easyPro/pull/217) | `fa765c474790c6abe8df1c3d0232ae77fb294a89` | [52956932548 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52956932548) | Draft؛ پایه #216 |
 | [#218](https://github.com/davoodmehraban89/Factor-easyPro/pull/218) | `b38fedbb0c1e465ad9f94dcff5b5c6c2878d450a` | [52958337506 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52958337506)؛ کد `c500278a` نیز در [52957734336 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52957734336) | Draft؛ پایه #217 |
 | [#219](https://github.com/davoodmehraban89/Factor-easyPro/pull/219) | `21b9824f488c930bf9884af813cb60e4028b5cbe` | [52958953291 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52958953291) | Draft؛ پایه #218 |
+| [#220](https://github.com/davoodmehraban89/Factor-easyPro/pull/220) | `6dd9d1b32bc5886030c33ae3b9d50a0c7cf1d031` | [52960332315 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52960332315) | Draft؛ پایه #219؛ design-only |
 
 **پیشرفت پیاده‌سازیِ آزموده‌شده، نه پذیرش محصول:**
 - #211: انتساب actor مالی و کنترل مجوز در مسیرهای Host؛ #210 هنوز باز است.
@@ -47,6 +48,8 @@
 
 - #219: آزمون اختصاصی حفظ حساب دریافتنی تاریخی در رزرو چک پس از تغییر mapping؛ SHA `21b9824f` در [52958953291 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52958953291) روی PostgreSQL 16/18، Host، Backup/Restore و Clippy موفق شد؛ رزرو سند journal جدید ایجاد نمی‌کند.
 
+- #220: قرارداد Draft برای event store append-only، idempotency، lock order، audit/rollback، restore reconciliation و release دقیق allocation در bounce؛ SHA `6dd9d1b3` در [52960332315 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52960332315) روی PostgreSQL 16/18، Host، Backup/Restore و Clippy موفق شد. فقط design/spec؛ بدون SQL، Migration، journal یا endpoint.
+
 ### محدودیت‌ها و گیت‌های باز
 - تمام PRهای بالا **Draft، باز و ادغام‌نشده** هستند؛ CI سبز به‌تنهایی به معنی `Accepted` یا اجازه انتشار نیست.
 - هیچ‌یک از این تغییرات به `main`، سیستم آرام/هلو، دیتابیس واقعی، سرویس پولی یا محیط عملیاتی دست نزده‌اند؛ داده‌های آزمون مصنوعی‌اند.
@@ -54,7 +57,7 @@
 - loader تولیدی Keyring و انتخاب secret provider پیاده‌سازی نشده؛ backup/recovery واقعی secret store، آزمون بازیابی مستقل، سیاست نگهداشت/حذف fingerprintهای قدیمی و بازبینی امنیتی/مالی مستقل بازند. چون داده خام چک ذخیره نمی‌شود، fingerprintهای موجود از روی DB backup به‌تنهایی re-key نمی‌شوند.
 - فایل مستقل گزارش Deep Research در درخت GitHub و فایل‌های Project/Library پیدا نشد. این گام بر اساس Playbook، spec چک #214، threat model و شواهد CI پیش رفته است؛ اگر گزارش جداگانه مرجع الزام‌آور است، باید به مخزن یا Project پیوند/ضمیمه شود.
 
-**اقدام بعدی:** تعریف و آزمون event persistence append-only و آزادسازی اتمیک allocation در bounce، با idempotency، قفل هم‌زمانی و rollback؛ posting وصول/برگشت و اتصال HTTP تا تکمیل قرارداد مالی و review مستقل متوقف می‌ماند.
+**اقدام بعدی:** توقف تغییرات فنی مالی تا دریافت گزارش Deep Research و تأیید کتبی مسئول مالی (مدل دریافت/clear/bounce، bank/liquidity account و journal lines) و مسئول امنیت (Keyring loader، secret-store backup/recovery و retention). پس از بسته‌شدن این گیت‌ها، event persistence و bounce release در Migration جدید و PR اجرایی مستقل پیاده‌سازی می‌شوند؛ هیچ Merge یا انتشار خودکار انجام نمی‌شود.
 
 
 ## برنامه سه‌فازی و مالکیت اصلی
