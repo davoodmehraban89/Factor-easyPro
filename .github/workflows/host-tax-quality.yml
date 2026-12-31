@@ -10,6 +10,7 @@ on:
       - feat/issue-214-incoming-cheques
       - test/issue-214-cheque-backup-restore
       - fix/issue-214-keyring-coverage
+      - feat/issue-214-cheque-lifecycle-state-machine
   workflow_dispatch:
 permissions:
   contents: read
