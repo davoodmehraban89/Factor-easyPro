@@ -12,6 +12,7 @@ on:
       - fix/issue-214-keyring-coverage
       - feat/issue-214-cheque-lifecycle-state-machine
       - test/issue-214-cheque-historical-receivable
+      - docs/issue-214-cheque-event-store-contract
   workflow_dispatch:
 permissions:
   contents: read
