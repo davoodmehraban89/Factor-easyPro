@@ -15,7 +15,7 @@
 یک جدول append-only برای رویدادهای چرخه چک لازم است. نام/DDL نهایی تا بازبینی مستقل باز است؛ ستون‌های منطقی پیشنهادی:
 
 - `company_id`, `cheque_id`, `event_id`, `sequence_no`
-- `event_type`, `from_state`, `to_state`
+- `event_type`, `from_state`, `to_state` (هر دو state غیرتهی)
 - `command_id`, `request_hash`
 - `actor_user_id`, `business_date`, `created_at`
 - فقط metadata غیرحساس؛ هیچ tuple خام بانک/شعبه/سریال/حساب یا secret Keyring در event payload ذخیره نشود.
@@ -25,7 +25,7 @@
 - `UNIQUE(company_id, command_id)` برای idempotency.
 - ترتیب رویدادها با `sequence_no` یکتا و افزایشی؛ state از fold رویدادهای append-only مشتق شود.
 - trigger یا privilege guard برای منع UPDATE/DELETE رویدادها.
-- رویداد `Received` باید در همان transaction رزرو و seal شدن allocation ایجاد شود؛ برای رزروهای موجود، backfill فقط با migration جدید و reconciliation کنترل‌شده مجاز است.
+- وضعیت اولیه `Received` از header رزروِ sealed و audit رویداد `treasury.cheque_reserved` به‌دست می‌آید؛ event log این slice فقط transitionهای بعدی (`deposited`, `cleared`, `bounced`) را ثبت می‌کند. بنابراین `state_after([]) = Received` و backfill رویداد اولیه لازم نیست.
 - هر event و audit متناظر باید در یک transaction commit شوند.
 
 ## ۳. قرارداد پیشنهادی Deposit و Bounce
@@ -40,7 +40,8 @@
 
 - فقط از `Deposited` به `Bounced`؛ state machine انتقال‌های پرشی و تکراری را رد می‌کند.
 - release باید دقیقاً برابر allocationهای اصلی همان cheque باشد؛ partial release یا مبلغ آزادسازی دستی ممنوع.
-- برای هر `(company_id, cheque_id, source_ledger_id)` حداکثر یک release کامل ثبت شود.
+- جزئیات release در جدول append-only جداگانه (پیشنهاد نام: `incoming_cheque_reservation_releases`) با `company_id`, `cheque_id`, `source_ledger_id`, `release_event_id`, `amount_rial`, `created_at` ثبت شود؛ FK مرکب به allocation اصلی و `UNIQUE(company_id, cheque_id, source_ledger_id)` مانع release تکراری است.
+- `amount_rial` هر release باید دقیقاً برابر allocation اصلی همان source باشد؛ partial release یا مبلغ دستی ممنوع.
 - درج event، درج release detail، کاهش `cheque_reserved_rial` و audit باید در **یک transaction** انجام شوند.
 - در مدل reservation-only فعلی، bounce پیش از clear، `settled_rial` و `cheque_cleared_rial` را تغییر نمی‌دهد و journal جدید نمی‌سازد؛ این فرض باید توسط مسئول مالی تأیید شود.
 - اگر cheque قبلاً `Cleared` شده باشد، این state machine bounce را نمی‌پذیرد. برگشت پس از clear یک reversal workflow جداگانه با سند اصلاحی است و در این PR طراحی/اجرا نمی‌شود.
