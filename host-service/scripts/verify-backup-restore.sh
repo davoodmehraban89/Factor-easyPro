@@ -117,7 +117,7 @@ DECLARE
     invoice UUID:='00000000-0000-0000-0000-000000000016';
     source_ledger UUID:='00000000-0000-0000-0000-000000000017';
     cheque UUID:='00000000-0000-0000-0000-000000000018';
-    command UUID:='00000000-0000-0000-0000-000000000019';
+    command_uuid UUID:='00000000-0000-0000-0000-000000000019';
     receivable UUID:='00000000-0000-0000-0000-000000000020';
     goods_revenue UUID:='00000000-0000-0000-0000-000000000021';
     service_revenue UUID:='00000000-0000-0000-0000-000000000022';
@@ -193,7 +193,7 @@ BEGIN
     INSERT INTO incoming_cheque_reservations(
         company_id,cheque_id,command_id,contact_id,business_date,total_rial,
         actor_user_id,request_hash,instrument_masked,sealed
-    ) VALUES(c,cheque,command,customer,'2026-12-26',40000,actor,repeat('d',64),'****0001',FALSE);
+    ) VALUES(c,cheque,command_uuid,customer,'2026-12-26',40000,actor,repeat('d',64),'****0001',FALSE);
     INSERT INTO incoming_cheque_reservation_allocations(
         company_id,cheque_id,source_ledger_id,control_account_id,amount_rial
     ) VALUES(c,cheque,source_ledger,receivable,40000);
