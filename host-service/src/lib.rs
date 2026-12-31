@@ -24,6 +24,7 @@ pub mod sales_invoice;
 pub mod settlement_math;
 pub mod treasury;
 pub mod cheque_math;
+pub mod cheque;
 pub mod tax;
 
 #[derive(Clone)]

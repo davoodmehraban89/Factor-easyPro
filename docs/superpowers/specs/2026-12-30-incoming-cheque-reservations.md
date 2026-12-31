@@ -1,6 +1,6 @@
 # Incoming cheque reservations and settlement interaction — Issue #214
 
-Status: design/contract stage. This is not a production posting implementation. PR #215 remains draft.
+Status: reservation-only implementation added in migration 0023 and the internal Host command. This is not a complete cheque lifecycle or a production posting implementation. PR #215 remains draft.
 
 ## Accounting policy
 
@@ -33,6 +33,12 @@ Store a normalized instrument fingerprint using HMAC-SHA-256 with a minimum 256-
 ## State transitions
 
 New -> Held (Receive), Held -> Deposited (Deposit), Deposited -> Cleared (Clear), Held -> Bounced (Bounce), Deposited -> Bounced (Bounce). All other transitions reject. Each accepted transition has one append-only event, one idempotent command record, one journal and one financial audit event in the same transaction. Deposit, clear and bounce each require action-specific authorization and an open fiscal period.
+
+## Reservation slice now implemented (migration 0023)
+
+The Host now stores sealed incoming-cheque reservation headers and immutable invoice allocations. Both cash settlements and cheque reservations update the same `treasury_source_totals` row under the original party-ledger source lock. The shared cap is `settled_rial + cheque_reserved_rial + cheque_cleared_rial <= face_rial`; the cash writer now includes active cheque reservations in its own validation. A deferred reconciliation compares cash allocations and cheque reservation allocations to the projection. Reservation commands are company-scoped, idempotent, actor-authorized and audited in the same transaction. The internal API is not exposed over HTTP.
+
+This slice intentionally cannot clear or bounce cheques yet. `cheque_cleared_rial` remains zero, reservations are append-only and cannot be released. Instrument fingerprinting, cheque posting journals, state transitions, and restore reconciliation remain future gates. Do not treat this reservation-only slice as a usable cheque workflow.
 
 ## Allocation and posting requirements
 
