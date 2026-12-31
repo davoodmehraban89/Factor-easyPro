@@ -205,4 +205,37 @@ mod capacity_tests {
         let too_many=vec![SourceAllocation{requested_rial:1,..a};251];
         assert_eq!(validate_allocations(251,&too_many),Err(Error::InvalidAllocationCount));
     }
+    #[test]
+    fn capacity_matches_exhaustive_integer_model() {
+        for face in 1_i64..=25 {
+            for cash in 0_i64..=face {
+                for reserved in 0_i64..=face {
+                    for cleared in 0_i64..=face {
+                        let consumed = cash + reserved + cleared;
+                        let expected = if consumed <= face {
+                            Ok(face - consumed)
+                        } else {
+                            Err(Error::OverAllocation)
+                        };
+                        assert_eq!(available_capacity(face,cash,reserved,cleared),expected,
+                            "face={face}, cash={cash}, reserved={reserved}, cleared={cleared}");
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn maximum_supported_allocation_count_is_accepted() {
+        let allocations=(1_u128..=250).map(|id|SourceAllocation{
+            source_id:Uuid::from_u128(id),
+            face_rial:10,
+            cash_settled_rial:0,
+            cheque_reserved_rial:0,
+            cheque_cleared_rial:0,
+            requested_rial:1,
+        }).collect::<Vec<_>>();
+        assert_eq!(validate_allocations(250,&allocations),Ok(250));
+    }
+
 }
