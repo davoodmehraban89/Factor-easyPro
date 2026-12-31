@@ -31,7 +31,8 @@ pub struct ChequeInstrumentIdentity {
 }
 
 /// Secrets are injected by protected Host configuration; never log or Debug them.
-/// Supply every retained key version until all old fingerprints have been re-keyed.
+/// Supply every key version still present in this company's fingerprint rows.
+/// Raw instrument identity is not persisted, so old fingerprints cannot be re-keyed from a database backup alone.
 pub struct InstrumentKey<'a> {
     pub version: i32,
     pub secret: &'a [u8],
@@ -223,6 +224,22 @@ pub async fn reserve_incoming_cheque_receivables(
     let mut tx = pool.begin().await?;
     validate_actor_in_transaction(&mut tx, actor, p.company, "treasury.receive")
         .await.map_err(|_| ChequeReservationError::Unauthorized)?;
+
+    // Fail closed if this runtime cannot fingerprint every version already persisted
+    // for the company. Otherwise a partial keyring could accept a duplicate instrument.
+    let stored_versions: Vec<i32> = sqlx::query_scalar(
+        "SELECT DISTINCT key_version FROM incoming_cheque_instrument_fingerprints
+         WHERE company_id=$1 ORDER BY key_version"
+    )
+    .bind(p.company)
+    .fetch_all(&mut *tx)
+    .await?;
+    let supplied_versions = instrument.fingerprints.iter()
+        .map(|(version, _)| *version)
+        .collect::<BTreeSet<_>>();
+    if stored_versions.iter().any(|version| !supplied_versions.contains(version)) {
+        return Err(ChequeReservationError::InvalidKeyring);
+    }
 
     let inserted: Option<Uuid> = sqlx::query_scalar(
         "INSERT INTO incoming_cheque_reservations(
