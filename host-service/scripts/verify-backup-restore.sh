@@ -186,6 +186,7 @@ BEGIN
     INSERT INTO host_security_audit_events(
         id,company_id,actor_user_id,event_type,request_id,target_type,target_id,journal_entry_id
     ) VALUES
+        (gen_random_uuid(),c,actor,'financial.journal_posted',gen_random_uuid(),'journal_entry',sales_journal,sales_journal),
         (gen_random_uuid(),c,actor,'financial.party_ledger_posted',gen_random_uuid(),'party_ledger_entry',source_ledger,sales_journal),
         (gen_random_uuid(),c,actor,'financial.sales_invoice_posted',gen_random_uuid(),'sales_invoice',invoice,sales_journal);
 
@@ -231,10 +232,11 @@ done
 [[ "$(psql "$dst" -X -At -c 'SELECT count(*) FROM incoming_cheque_reservations WHERE sealed')" == '1' ]]
 [[ "$(psql "$dst" -X -At -c 'SELECT count(*) FROM incoming_cheque_reservation_allocations')" == '1' ]]
 [[ "$(psql "$dst" -X -At -c 'SELECT count(*) FROM incoming_cheque_instrument_fingerprints')" == '1' ]]
-[[ "$(psql "$dst" -X -At -c 'SELECT total_rial || chr(124) || request_hash || chr(124) || instrument_masked FROM incoming_cheque_reservations')" == "40000|$(printf 'd%.0s' {1..64})|****0001" ]]
+[[ "$(psql "$dst" -X -At -c 'SELECT total_rial || chr(124) || command_id || chr(124) || request_hash || chr(124) || instrument_masked FROM incoming_cheque_reservations')" == "40000|00000000-0000-0000-0000-000000000019|$(printf 'd%.0s' {1..64})|****0001" ]]
+[[ "$(psql "$dst" -X -At -c "SELECT amount_rial FROM incoming_cheque_reservation_allocations WHERE cheque_id='00000000-0000-0000-0000-000000000018'")" == '40000' ]]
 [[ "$(psql "$dst" -X -At -c 'SELECT key_version || chr(124) || octet_length(fingerprint) FROM incoming_cheque_instrument_fingerprints')" == '1|32' ]]
 [[ "$(psql "$dst" -X -At -c "SELECT t.face_rial || chr(124) || t.settled_rial || chr(124) || t.cheque_reserved_rial || chr(124) || t.cheque_cleared_rial FROM treasury_source_totals t JOIN party_ledger_entries e ON e.company_id=t.company_id AND e.id=t.source_ledger_id WHERE e.source_type='sales_invoice'")" == '100000|0|40000|0' ]]
-[[ "$(psql "$dst" -X -At -c "SELECT count(*) FROM host_security_audit_events WHERE event_type='treasury.cheque_reserved' AND target_type='incoming_cheque_reservation' AND target_id='00000000-0000-0000-0000-000000000018'")" == '1' ]]
+[[ "$(psql "$dst" -X -At -c "SELECT count(*) FROM host_security_audit_events WHERE event_type='treasury.cheque_reserved' AND target_type='incoming_cheque_reservation' AND target_id='00000000-0000-0000-0000-000000000018' AND actor_user_id='00000000-0000-0000-0000-000000000009'")" == '1' ]]
 [[ "$(psql "$dst" -X -At -c "SELECT count(*) FROM information_schema.columns WHERE table_schema='public' AND table_name='incoming_cheque_reservations' AND column_name IN ('bank_code','branch_code','serial_number','cheque_serial','drawer_account_number','account_number')")" == '0' ]]
 [[ "$(psql "$dst" -X -At -c 'SELECT next_number FROM sales_invoice_sequences')" == '2' ]]
 echo "Restored incoming-cheque reservation, allocations, fingerprint, audit and privacy invariants verified"
