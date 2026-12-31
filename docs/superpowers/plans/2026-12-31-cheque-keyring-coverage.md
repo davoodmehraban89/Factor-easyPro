@@ -33,18 +33,28 @@
 - Modify: `host-service/tests/treasury_transactions.rs`
 - Modify: `.github/workflows/host-tax-quality.yml`
 
-- [ ] **Step 1: Add a failing regression test first.** Reserve a synthetic cheque under version 1, then attempt the same instrument with a version-2-only keyring. Expect `ChequeReservationError::InvalidKeyring` and assert that reservation count, allocation count and `treasury_source_totals` are unchanged.
-- [ ] **Step 2: Enable push CI for this isolated branch.** Add `fix/issue-214-keyring-coverage` to the workflow branch filter and verify the exact RED failure on PostgreSQL 16/18.
-- [ ] **Step 3: Implement fail-closed coverage.** After actor authorization and before inserting the reservation header, query distinct persisted `key_version` values for the company and ensure each exists in the candidate fingerprint versions. Return `InvalidKeyring` before any write if one is missing.
-- [ ] **Step 4: Preserve rotation behavior.** Keep the existing retained-version duplicate and idempotent replay tests green; a keyring with versions 1 and 2 must still work when both are persisted.
-- [ ] **Step 5: Correct the key-retention contract.** Update the `InstrumentKey` comment and Issue #214 spec: because raw identity is not stored, fingerprints cannot be re-keyed from the database alone. Retain every version while any corresponding fingerprint rows remain.
-- [ ] **Step 6: Add the recovery runbook.** Document keyring version inventory, protected external storage, restore ordering, fail-closed behavior, rotation, loss/compromise handling and synthetic verification. Do not select or integrate a provider.
-- [ ] **Step 7: Run exact-head CI.** PostgreSQL 16/18 full Host tests, backup/restore, Clippy and tax math must all pass.
-- [ ] **Step 8: Open a Draft PR stacked on #216.** Record the exact SHA and actual Actions run URL in the PR and link it from #216.
+- [x] **Step 1: Add a failing regression test first.** Reserve a synthetic cheque under version 1, then attempt the same instrument with a version-2-only keyring. Expect `ChequeReservationError::InvalidKeyring` and assert that reservation count, allocation count and `treasury_source_totals` are unchanged.
+- [x] **Step 2: Enable push CI for this isolated branch.** Add `fix/issue-214-keyring-coverage` to the workflow branch filter and verify the exact RED failure on PostgreSQL 16/18.
+- [x] **Step 3: Implement fail-closed coverage.** After actor authorization and before inserting the reservation header, query distinct persisted `key_version` values for the company and ensure each exists in the candidate fingerprint versions. Return `InvalidKeyring` before any write if one is missing.
+- [x] **Step 4: Preserve rotation behavior.** Keep the existing retained-version duplicate and idempotent replay tests green; a keyring with versions 1 and 2 must still work when both are persisted.
+- [x] **Step 5: Correct the key-retention contract.** Update the `InstrumentKey` comment and Issue #214 spec: because raw identity is not stored, fingerprints cannot be re-keyed from the database alone. Retain every version while any corresponding fingerprint rows remain.
+- [x] **Step 6: Add the recovery runbook.** Document keyring version inventory, protected external storage, restore ordering, fail-closed behavior, rotation, loss/compromise handling and synthetic verification. Do not select or integrate a provider.
+- [x] **Step 7: Run exact-head CI.** PostgreSQL 16/18 full Host tests, backup/restore, Clippy and tax math must all pass.
+- [x] **Step 8: Open a Draft PR stacked on #216.** Record the exact SHA and actual Actions run URL in the PR and link it from #216.
 
 ## Final Review
 
-- [ ] Confirm missing key versions are rejected before writes and no projection changes.
-- [ ] Confirm existing retained-version duplicate/replay tests remain green.
-- [ ] Confirm no secret values, migrations, production posting or HTTP routes were added.
-- [ ] Keep keyring provider integration and independent security review as explicit remaining gates.
+- [x] Confirm missing key versions are rejected before writes and no projection changes.
+- [x] Confirm existing retained-version duplicate/replay tests remain green.
+- [x] Confirm no secret values, migrations, production posting or HTTP routes were added.
+- [x] Keep keyring provider integration and independent security review as explicit remaining gates.
+
+
+## Verified Evidence
+
+- Draft PR: [#217](https://github.com/davoodmehraban89/Factor-easyPro/pull/217), stacked on [PR #216](https://github.com/davoodmehraban89/Factor-easyPro/pull/216).
+- Exact verified code SHA: `18c77afe101667e55b5c634476cd4b3eba3cf063`.
+- Exact GitHub Actions evidence: [run 52955964136](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52955964136) — success on `tax-math`, PostgreSQL 16, PostgreSQL 18, full Host tests, cheque backup/restore and Clippy.
+- Expected RED: [run 52955611826](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52955611826) failed on both PostgreSQL versions at the new regression assertion: a v2-only keyring was accepted while v1 fingerprints remained stored.
+- The fix checks all persisted key versions for the company after actor authorization and before any reservation write; missing versions return `InvalidKeyring`.
+- Remaining gates: protected production keyring loader/provider, separate secret-store backup/recovery drill, approved fingerprint retention/deletion policy, independent security/financial review, and cheque lifecycle posting/reversal.

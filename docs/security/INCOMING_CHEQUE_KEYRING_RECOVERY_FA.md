@@ -63,7 +63,7 @@ ORDER BY key_version;
 ## ۶. وضعیت پیاده‌سازی و گیت‌های باز
 
 - تابع رزرو در حال حاضر Keyring را به‌عنوان ورودی protected Host configuration دریافت می‌کند؛ loader تولیدی و اتصال به secret provider هنوز در این شاخه پیاده‌سازی نشده است.
-- کنترل fail-closed برای پوشش نسخه‌های ذخیره‌شده و آزمون رگرسیون آن در همین کار در حال توسعه است؛ تا سبز شدن CI و بازبینی مستقل، آن را تحویل تولید تلقی نکنید.
+- کنترل fail-closed برای پوشش نسخه‌های ذخیره‌شده و آزمون رگرسیون آن در [Draft PR #217](https://github.com/davoodmehraban89/Factor-easyPro/pull/217) پیاده‌سازی شده است؛ SHA کد `18c77afe101667e55b5c634476cd4b3eba3cf063` در [اجرای CI شماره 52955964136](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52955964136) موفق شد. تا Merge، پیاده‌سازی loader امن و بازبینی مستقل، آن را تحویل تولید تلقی نکنید.
 - هیچ provider انتخاب یا متصل نشده است. هم‌راستاسازی با سیاست Secret Storage میزبان و threat model موجود، تصمیم عملیاتی/امنیتی مستقل است.
 - آزمون Backup/Restore دیتابیس، حفظ اثرانگشت و `key_version` را با داده مصنوعی اثبات می‌کند؛ Backup/Restore واقعی secret store را اثبات نمی‌کند.
 - بازبینی مستقل امنیتی و مالی، آزمون بازیابی keyring در محیط کنترل‌شده، و تعیین سیاست retention قبل از هر اتصال HTTP/انتشار لازم است.
