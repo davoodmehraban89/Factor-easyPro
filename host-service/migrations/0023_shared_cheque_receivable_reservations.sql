@@ -1,7 +1,7 @@
 -- Shared customer receivable capacity for cash settlements and incoming-cheque reservations.
 -- This migration implements the reservation layer only. It deliberately adds no cheque posting,
 -- instrument identity, state transition, HTTP route or user interface.
-DO $
+DO $do$
 DECLARE
     k RECORD;
     dropped_count INT:=0;
@@ -19,7 +19,7 @@ BEGIN
         RAISE EXCEPTION 'Expected one existing settled_rial check, found %',dropped_count;
     END IF;
 END;
-$;
+$do$;
 
 ALTER TABLE treasury_source_totals
     ADD COLUMN cheque_reserved_rial BIGINT NOT NULL DEFAULT 0,
@@ -63,7 +63,7 @@ CREATE INDEX incoming_cheque_reservation_source_idx
     ON incoming_cheque_reservation_allocations(company_id,source_ledger_id);
 
 -- Keep the cash writer and cheque writer on the same row-level capacity lock.
-CREATE OR REPLACE FUNCTION guard_treasury_allocation() RETURNS trigger AS $
+CREATE OR REPLACE FUNCTION guard_treasury_allocation() RETURNS trigger AS $fn$
 DECLARE
     h treasury_settlements%ROWTYPE;
     e party_ledger_entries%ROWTYPE;
@@ -106,7 +106,7 @@ BEGIN
     END IF;
     RETURN NEW;
 END;
-$ LANGUAGE plpgsql;
+$fn$ LANGUAGE plpgsql;
 
 CREATE OR REPLACE FUNCTION guard_treasury_total_update() RETURNS trigger AS $$
 BEGIN
