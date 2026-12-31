@@ -203,6 +203,6 @@ mod capacity_tests {
         assert_eq!(validate_allocations(0,&[a]),Err(Error::InvalidAmount));
         assert_eq!(validate_allocations(1,&[]),Err(Error::InvalidAllocationCount));
         let too_many=vec![SourceAllocation{requested_rial:1,..a};251];
-        assert_eq!(validate_allocations(251,&too_many),Err(Error::DuplicateSource));
+        assert_eq!(validate_allocations(251,&too_many),Err(Error::InvalidAllocationCount));
     }
 }
