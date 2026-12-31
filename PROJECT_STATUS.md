@@ -27,31 +27,34 @@
 | [#214](https://github.com/davoodmehraban89/Factor-easyPro/issues/214) | چرخه چک دریافتی و تخصیص مطالبات مشتری | Open |
 
 ### زنجیره PRهای فعال و شواهد exact-SHA
-| PR | HEAD | CI واقعی | وضعیت / وابستگی |
+| PR | SHA تأییدشده | CI واقعی | وضعیت / وابستگی |
 |---|---|---|---|
 | [#211](https://github.com/davoodmehraban89/Factor-easyPro/pull/211) | `27dddb21ccbd6bddf5bb50d7305af8a4c6937d2e` | [52494371157 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52494371157) | Draft؛ پایه #209 |
 | [#213](https://github.com/davoodmehraban89/Factor-easyPro/pull/213) | `8cc8e8905cdb116cc86c20b6665371b1dfe49126` | [52546334182 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52546334182) | Draft؛ پایه #211 |
 | [#215](https://github.com/davoodmehraban89/Factor-easyPro/pull/215) | `c7b9c943c1ee82c0928536b17a2e039f2761d098` | [52951842370 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52951842370) | Draft؛ پایه #213 |
 | [#216](https://github.com/davoodmehraban89/Factor-easyPro/pull/216) | `0d59088673df44cf1459233627c407948bfd1a55` | [52954954613 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52954954613) | Draft؛ پایه #215 |
 | [#217](https://github.com/davoodmehraban89/Factor-easyPro/pull/217) | `fa765c474790c6abe8df1c3d0232ae77fb294a89` | [52956932548 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52956932548) | Draft؛ پایه #216 |
-| [#218](https://github.com/davoodmehraban89/Factor-easyPro/pull/218) | `c500278a2d543e4f84c464d78889b558e57b758d` | [52957734336 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52957734336) | Draft؛ پایه #217 |
+| [#218](https://github.com/davoodmehraban89/Factor-easyPro/pull/218) | `b38fedbb0c1e465ad9f94dcff5b5c6c2878d450a` | [52958337506 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52958337506)؛ کد `c500278a` نیز در [52957734336 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52957734336) | Draft؛ پایه #217 |
+| [#219](https://github.com/davoodmehraban89/Factor-easyPro/pull/219) | `21b9824f488c930bf9884af813cb60e4028b5cbe` | [52958953291 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52958953291) | Draft؛ پایه #218 |
 
 **پیشرفت پیاده‌سازیِ آزموده‌شده، نه پذیرش محصول:**
 - #211: انتساب actor مالی و کنترل مجوز در مسیرهای Host؛ #210 هنوز باز است.
 - #213: قرارداد تخصیص دریافت/پرداخت خزانه و کنترل ظرفیت منبع.
 - #215: رزرو چک دریافتی و تخصیص مطالبات؛ این slice عمداً posting، وصول، برگشت و آزادسازی چرخه‌ای را پیاده نمی‌کند.
 - #216: fixture مصنوعی Backup/Restore برای رزرو، تخصیص، command/hash، مقدار ماسک‌شده، fingerprint نسخه‌دار، audit و projection؛ PostgreSQL 16/18 و Clippy موفق.
-- #217: fail-closed در صورت نبود هر key_version ذخیره‌شده برای همان شرکت؛ آزمون رگرسیون v1→v2 ابتدا روی PostgreSQL 16/18 شکست مورد انتظار داشت و سپس کد در SHA `18c77afe` با PostgreSQL 16/18، Host، Backup/Restore و Clippy موفق شد. HEAD فعلی `e43ba866` شامل به‌روزرسانی مستندات/وضعیت است و CI آن هنوز در حال اجراست.
-- #218: state machine خالص `Received -> Deposited -> Cleared|Bounced`؛ آزمون‌های پرش/تکرار/terminal و replay؛ SHA `c500278a` در [CI 52957734336 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52957734336) روی PostgreSQL 16/18، Host، Backup/Restore و Clippy موفق شد. بدون DB، Migration، journal یا HTTP.
+- #217: fail-closed در صورت نبود هر key_version ذخیره‌شده برای همان شرکت؛ کد SHA `18c77afe` در [52955964136 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52955964136) و snapshot مستندات/status SHA `fa765c47` در [52956932548 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52956932548) با PostgreSQL 16/18، Host، Backup/Restore و Clippy موفق شدند.
+- #218: state machine خالص `Received -> Deposited -> Cleared|Bounced`؛ آزمون‌های پرش/تکرار/terminal و replay؛ کد SHA `c500278a` در [52957734336 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52957734336) و snapshot مستندات/status SHA `b38fedbb` در [52958337506 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52958337506) روی PostgreSQL 16/18، Host، Backup/Restore و Clippy موفق شدند. بدون DB، Migration، journal یا HTTP.
+
+- #219: آزمون اختصاصی حفظ حساب دریافتنی تاریخی در رزرو چک پس از تغییر mapping؛ SHA `21b9824f` در [52958953291 — success](https://github.com/davoodmehraban89/Factor-easyPro/actions/runs/52958953291) روی PostgreSQL 16/18، Host، Backup/Restore و Clippy موفق شد؛ رزرو سند journal جدید ایجاد نمی‌کند.
 
 ### محدودیت‌ها و گیت‌های باز
 - تمام PRهای بالا **Draft، باز و ادغام‌نشده** هستند؛ CI سبز به‌تنهایی به معنی `Accepted` یا اجازه انتشار نیست.
 - هیچ‌یک از این تغییرات به `main`، سیستم آرام/هلو، دیتابیس واقعی، سرویس پولی یا محیط عملیاتی دست نزده‌اند؛ داده‌های آزمون مصنوعی‌اند.
-- #214 هنوز reservation-only است: ثبت سند قطعی چک، انتقال/واگذاری، وصول، برگشت، آزادسازی رزرو، state machine و reversal کامل نشده‌اند؛ `cheque_cleared_rial` در این slice صفر می‌ماند.
+- #214 در سطح persistence/مالی هنوز reservation-only است: state machine خالص در #218 تعریف شده اما به event store متصل نیست؛ posting وصول/برگشت، آزادسازی رزرو، reversal و `cheque_cleared_rial` هنوز پیاده‌سازی نشده‌اند.
 - loader تولیدی Keyring و انتخاب secret provider پیاده‌سازی نشده؛ backup/recovery واقعی secret store، آزمون بازیابی مستقل، سیاست نگهداشت/حذف fingerprintهای قدیمی و بازبینی امنیتی/مالی مستقل بازند. چون داده خام چک ذخیره نمی‌شود، fingerprintهای موجود از روی DB backup به‌تنهایی re-key نمی‌شوند.
 - فایل مستقل گزارش Deep Research در درخت GitHub و فایل‌های Project/Library پیدا نشد. این گام بر اساس Playbook، spec چک #214، threat model و شواهد CI پیش رفته است؛ اگر گزارش جداگانه مرجع الزام‌آور است، باید به مخزن یا Project پیوند/ضمیمه شود.
 
-**اقدام بعدی:** تعریف مستقل قرارداد event persistence و posting اتمیک برای واگذاری/وصول/برگشت، با آزمون rollback، idempotency و concurrency؛ تا بازبینی مستقل مالی/امنیتی، state machine خالص به DB/HTTP متصل نمی‌شود و هیچ migration یا posting جدیدی به مسیر production نمی‌رود.
+**اقدام بعدی:** تعریف و آزمون event persistence append-only و آزادسازی اتمیک allocation در bounce، با idempotency، قفل هم‌زمانی و rollback؛ posting وصول/برگشت و اتصال HTTP تا تکمیل قرارداد مالی و review مستقل متوقف می‌ماند.
 
 
 ## برنامه سه‌فازی و مالکیت اصلی
