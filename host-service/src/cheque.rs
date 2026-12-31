@@ -15,6 +15,12 @@ use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 
 type HmacSha256 = Hmac<Sha256>;
+type InstrumentFingerprint = (i32, Vec<u8>);
+
+struct FingerprintedInstrument {
+    fingerprints: Vec<InstrumentFingerprint>,
+    masked_serial: String,
+}
 
 #[derive(Clone)]
 pub struct ChequeInstrumentIdentity {
@@ -101,7 +107,7 @@ fn normalize_instrument_field(value: &str) -> Result<String, ChequeReservationEr
 fn instrument_fingerprints(
     identity: &ChequeInstrumentIdentity,
     keyring: &[InstrumentKey<'_>],
-) -> Result<(Vec<(i32, Vec<u8>)>, String), ChequeReservationError> {
+) -> Result<FingerprintedInstrument, ChequeReservationError> {
     if keyring.is_empty() || keyring.len() > 32 {
         return Err(ChequeReservationError::InvalidKeyring);
     }
@@ -130,7 +136,7 @@ fn instrument_fingerprints(
     }
     let suffix: String = serial.chars().rev().take(4).collect::<Vec<_>>()
         .into_iter().rev().collect();
-    Ok((fingerprints, format!("****{suffix}")))
+    Ok(FingerprintedInstrument { fingerprints, masked_serial: format!("****{suffix}") })
 }
 
 #[derive(Serialize)]
@@ -164,7 +170,7 @@ async fn replay_instrument_matches(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     company: Uuid,
     cheque_id: Uuid,
-    candidates: &[(i32, Vec<u8>)],
+    candidates: &[InstrumentFingerprint],
 ) -> Result<bool, sqlx::Error> {
     let rows = sqlx::query(
         "SELECT key_version,fingerprint FROM incoming_cheque_instrument_fingerprints
@@ -212,7 +218,7 @@ pub async fn reserve_incoming_cheque_receivables(
     if requested_total != p.total_rial {
         return Err(ChequeReservationError::TotalMismatch);
     }
-    let (fingerprints, instrument_masked) = instrument_fingerprints(&p.instrument, keyring)?;
+    let instrument = instrument_fingerprints(&p.instrument, keyring)?;
     let request_hash = reservation_request_hash(p)?;
     let mut tx = pool.begin().await?;
     validate_actor_in_transaction(&mut tx, actor, p.company, "treasury.receive")
@@ -228,7 +234,7 @@ pub async fn reserve_incoming_cheque_receivables(
     )
     .bind(p.company).bind(p.cheque_id).bind(p.command_id).bind(p.contact)
     .bind(p.date).bind(p.total_rial).bind(actor.user_id()).bind(&request_hash)
-    .bind(&instrument_masked)
+    .bind(&instrument.masked_serial)
     .fetch_optional(&mut *tx).await?;
 
     if inserted.is_none() {
@@ -248,7 +254,7 @@ pub async fn reserve_incoming_cheque_receivables(
         let allocation_count: i64 = row.try_get("allocation_count")?;
         if stored_hash != request_hash || stored_actor != actor.user_id()
             || stored_cheque != p.cheque_id || stored_total != p.total_rial
-            || !replay_instrument_matches(&mut tx, p.company, stored_cheque, &fingerprints).await?
+            || !replay_instrument_matches(&mut tx, p.company, stored_cheque, &instrument.fingerprints).await?
         {
             return Err(ChequeReservationError::Conflict);
         }
@@ -259,7 +265,7 @@ pub async fn reserve_incoming_cheque_receivables(
         });
     }
 
-    for (version, fingerprint) in &fingerprints {
+    for (version, fingerprint) in &instrument.fingerprints {
         let exists: bool = sqlx::query_scalar(
             "SELECT EXISTS(SELECT 1 FROM incoming_cheque_instrument_fingerprints
              WHERE company_id=$1 AND key_version=$2 AND fingerprint=$3)"
@@ -327,7 +333,7 @@ pub async fn reserve_incoming_cheque_receivables(
         .execute(&mut *tx).await?;
     }
 
-    for (version, fingerprint) in &fingerprints {
+    for (version, fingerprint) in &instrument.fingerprints {
         let result = sqlx::query(
             "INSERT INTO incoming_cheque_instrument_fingerprints(company_id,cheque_id,key_version,fingerprint)
              VALUES($1,$2,$3,$4)"
@@ -351,7 +357,7 @@ pub async fn reserve_incoming_cheque_receivables(
             "command_id": p.command_id,
             "total_rial": p.total_rial,
             "allocation_count": p.allocations.len(),
-            "fingerprint_key_versions": fingerprints.iter().map(|(v,_)| *v).collect::<Vec<_>>()
+            "fingerprint_key_versions": instrument.fingerprints.iter().map(|(v,_)| *v).collect::<Vec<_>>()
         }),
     ).await?;
 
