@@ -17,7 +17,7 @@
 - Keep the cheque slice reservation-only; do not add journal posting, lifecycle transitions, HTTP routes or UI.
 - Preserve the existing supplier-payment backup/restore checks.
 - No raw bank, branch, cheque serial or drawer-account values may be stored; persist only the masked suffix and versioned 32-byte HMAC fingerprint.
-- Keep PR #216 Draft and stacked on PR #215; no merge or release.
+- Keep the follow-on PR Draft and stacked on PR #215; no merge or release.
 
 ## Review Focus
 
@@ -47,7 +47,7 @@
 - [ ] **Step 6: Assert restored invariants.** Check one header, one allocation, one fingerprint, the masked value, key version 1, 32-byte fingerprint, the original receivable face, reserved amount 40,000, cleared amount 0, and one matching audit event. Assert that raw instrument identity columns are absent from the reservation table.
 - [ ] **Step 7: Preserve existing fixture expectations.** Filter the existing supplier-balance and supplier-source assertions by supplier role/source type; update the balanced journal total, journal count and document sequence for the additional synthetic sales invoice.
 - [ ] **Step 8: Run the complete workflow on PostgreSQL 16 and 18.** Expected: Host integration suite, backup/restore reconciliation, Clippy and tax math all succeed on the exact final SHA.
-- [ ] **Step 9: Commit the verified change and open a Draft PR based on `feat/issue-214-incoming-cheques`.** Record the exact SHA and actual Actions run URL in the PR and link it from PR #215.
+- [ ] **Step 9: Commit the verified change and open the follow-on Draft PR based on `feat/issue-214-incoming-cheques`.** Record the exact SHA and actual Actions run URL in the PR and link it from PR #215.
 
 ## Final Review
 
