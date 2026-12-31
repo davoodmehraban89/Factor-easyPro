@@ -38,6 +38,8 @@ New -> Held (Receive), Held -> Deposited (Deposit), Deposited -> Cleared (Clear)
 
 A cheque may allocate across multiple original sales invoices for one customer. Allocation sum must equal cheque face exactly. Each source must be a sealed sales invoice ledger entry for the same company/customer and on or before the cheque business date. Historical receivable account IDs come from the original sales invoice account snapshot; never resolve from today's chart mapping.
 
+Issue date must not be after receipt date, and due date must not precede issue date. Transition business dates are monotonic. A cheque may be deposited before its due date only if the configured bank workflow permits it; it must not be marked Cleared before the due date. This date rule belongs in the Host domain contract and must also be enforced by the database transition guard.
+
 On receive, cheque allocations reserve the source capacity. On clear, the reservation moves to cleared. On bounce, it is released. Cash receipt posting must include both active reservations and cleared cheques in its source capacity calculation. Direct SQL attempts must be protected by the same row lock and deferred reconciliation.
 
 Customer subledger receives one credit entry on cheque receipt and one equal debit reversal on bounce; deposit/clear do not create a second customer receipt. Every journal line, party-ledger event, state event and audit event must reference the same company, actor, date and cheque. Journal balances and per-source allocation account totals must reconcile exactly.
