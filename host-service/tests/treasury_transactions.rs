@@ -421,9 +421,10 @@ async fn concurrent_cash_and_cheque_writers_share_one_locked_capacity_row(pool:P
         contact:f.customer,date:f.invoice.date,total_rial:70_000,instrument:test_instrument("CHQ-700001"),
         allocations:vec![ChequeReservationAllocation{source_ledger_id:source,amount_rial:70_000}],
     };
+    let keys=test_keyring_v1();
     let (cash_result,cheque_result)=tokio::join!(
         post_settlement(&pool,&cash_actor,&cash_command),
-        reserve_incoming_cheque_receivables(&pool,&cheque_actor,&cheque_command,&test_keyring_v1())
+        reserve_incoming_cheque_receivables(&pool,&cheque_actor,&cheque_command,&keys)
     );
     assert_ne!(cash_result.is_ok(),cheque_result.is_ok(),"{cash_result:?} {cheque_result:?}");
     if let Err(error)=cash_result {
